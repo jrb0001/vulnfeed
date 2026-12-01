@@ -7,7 +7,7 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Mon, 30 Nov 2026 14:53:05 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 01 Dec 2026 22:13:44 +0000</lastBuildDate>
     <item>
       <title>[HIGH] lxc/incus — Restricted clients can make QEMU read arbitrary host files through SMBIOS type 11 keys</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-wxrh-h92w-7p77</link>
@@ -22228,40 +22228,6 @@ Thanks to solonbughuntbh for discovering and reporting this vulnerability&#13;
       <category>MEDIUM</category>
       <category>CollaboraOnline/online</category>
       <pubDate>Wed, 03 Dec 2025 09:19:32 +0000</pubDate>
-    </item>
-    <item>
-      <title>[LOW] keycloak/keycloak — Unable to restrict access to the admin console (CVE-2025-10939)</title>
-      <link>https://github.com/keycloak/keycloak/security/advisories/GHSA-vjr8-56p3-fmqq</link>
-      <description>CVE-2025-10939 · CVSS 3.7 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N) · CWE-427
-
-Affected:
-- maven/org.keycloak/keycloak-quarkus-server &lt;26.4.4 (patched: 26.4.4)
-
----
-
-A flaw was found in Keycloak. The Keycloak guides recommend to not expose /admin path to the outside in case the installation is using a proxy. The issue occurs at least via ha-proxy, as it can be tricked to using relative/non-normalized paths to access the /admin application path relative to /realms which is expected to be exposed.</description>
-      <guid isPermaLink="false">GHSA-vjr8-56p3-fmqq</guid>
-      <category>LOW</category>
-      <category>keycloak/keycloak</category>
-      <pubDate>Mon, 01 Dec 2025 13:24:33 +0000</pubDate>
-    </item>
-    <item>
-      <title>[MEDIUM] keycloak/keycloak — Debug default bind address (CVE-2025-11538)</title>
-      <link>https://github.com/keycloak/keycloak/security/advisories/GHSA-j4vq-q93m-4683</link>
-      <description>CVE-2025-11538 · CVSS 6.8 (CVSS:3.1/AV:A/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N) · CWE-1327
-
-Affected:
-- maven/org.keycloak/keycloak-quarkus-dist &lt;26.4.4 (patched: 26.4.4)
-
----
-
-A vulnerability exists in Keycloak's server distribution where enabling debug mode (`--debug`) insecurely defaults to binding the Java Debug Wire Protocol (JDWP) port to all network interfaces (`0.0.0.0`). This exposes the debug port to the local network, allowing an attacker on the same network segment to attach a remote debugger and achieve remote code execution within the Keycloak Java virtual machine.&#13;
-&#13;
-Red Hat evaluates this as a Moderate impact vulnerability due to the requirement of running debug mode and untrusted network. Also, for Red Hat Single Sign-On, this must as well be bound to 0.0.0.0 address, which is not recommended in production scenarios.</description>
-      <guid isPermaLink="false">GHSA-j4vq-q93m-4683</guid>
-      <category>MEDIUM</category>
-      <category>keycloak/keycloak</category>
-      <pubDate>Mon, 01 Dec 2025 13:23:27 +0000</pubDate>
     </item>
   </channel>
 </rss>
