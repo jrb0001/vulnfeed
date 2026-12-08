@@ -7,7 +7,7 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Mon, 07 Dec 2026 14:39:25 +0000</lastBuildDate>
+    <lastBuildDate>Tue, 08 Dec 2026 15:09:56 +0000</lastBuildDate>
     <item>
       <title>[HIGH] WeblateOrg/weblate — Google translation token URI can bypass private-network restrictions</title>
       <link>https://github.com/WeblateOrg/weblate/security/advisories/GHSA-xx65-rc27-664c</link>
