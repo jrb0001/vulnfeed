@@ -7,7 +7,50 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Tue, 08 Dec 2026 15:09:56 +0000</lastBuildDate>
+    <lastBuildDate>Wed, 09 Dec 2026 17:37:42 +0000</lastBuildDate>
+    <item>
+      <title>[LOW] miniflux/v2 — API keys and Fever API keys were stored in plaintext in the database</title>
+      <link>https://github.com/miniflux/v2/security/advisories/GHSA-w9fx-7x9h-925g</link>
+      <description>CWE-312
+
+Affected:
+- go/miniflux.app/v2 &lt; 2.3.6 (patched: 2.3.6)
+
+---
+
+### Impact
+
+Before 2.3.6, Miniflux stored API keys in plaintext in the `api_keys` table. Anyone who could read the database, a dump, or a backup could call the API as the owner of each key. A key grants the same access as the account's password:
+
+- Since 2.2.9, a key can create more API keys through the API, so deleting the leaked key does not remove access.
+- An administrator's key can create, edit, and delete users, including setting another user's password, which gives access to every account on the instance.
+
+The Fever API key had the same problem. Miniflux stored `md5(username:password)`, which is the `api_key` value Fever clients send, so a copy of the `integrations` table was enough to call the Fever API.
+
+Exploitation requires read access to the database or to a copy of it.
+
+### Patches
+
+Fixed in 2.3.6 (6f9bb6d362c7ae6a6c4875cb3c70c9685062cbbd and 96d54136777f1ebd950dfe4d2e264952fb7748b8):
+
+- The database keeps only the SHA-256 digest of each API key and Fever key. The upgrade converts existing keys, so they keep working.
+- A new API key is shown once, when it is created. The API keys page and `GET /v1/api-keys` no longer return it.
+
+### Workarounds
+
+Upgrade to 2.3.6.
+
+Existing keys keep working after the upgrade, so database dumps and backups made before 2.3.6 still contain valid keys. If one of them may have been exposed:
+
+- Delete and recreate your API keys from **Settings &gt; API Keys**, and remove any key you did not create.
+- Set a new Fever password from **Settings &gt; Integrations**.
+- If an administrator's key was exposed, review **Settings &gt; Users** for accounts you did not create.
+</description>
+      <guid isPermaLink="false">GHSA-w9fx-7x9h-925g</guid>
+      <category>LOW</category>
+      <category>miniflux/v2</category>
+      <pubDate>Wed, 09 Dec 2026 04:22:32 +0000</pubDate>
+    </item>
     <item>
       <title>[HIGH] WeblateOrg/weblate — Google translation token URI can bypass private-network restrictions</title>
       <link>https://github.com/WeblateOrg/weblate/security/advisories/GHSA-xx65-rc27-664c</link>
