@@ -7,7 +7,7 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Mon, 14 Dec 2026 20:23:59 +0000</lastBuildDate>
+    <lastBuildDate>Wed, 16 Dec 2026 00:00:30 +0000</lastBuildDate>
     <item>
       <title>[LOW] miniflux/v2 — API keys and Fever API keys were stored in plaintext in the database</title>
       <link>https://github.com/miniflux/v2/security/advisories/GHSA-w9fx-7x9h-925g</link>
@@ -22430,132 +22430,6 @@ Thanks to Jason Marcello for responsible disclosure.&#13;
       <category>HIGH</category>
       <category>WeblateOrg/weblate</category>
       <pubDate>Thu, 18 Dec 2025 22:50:36 +0000</pubDate>
-    </item>
-    <item>
-      <title>[MEDIUM] WeblateOrg/weblate — Notification settings disclosure via Weblate API (CVE-2025-67715)</title>
-      <link>https://github.com/WeblateOrg/weblate/security/advisories/GHSA-3pmh-24wp-xpf4</link>
-      <description>CVE-2025-67715 · CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N) · CWE-285
-
-Affected:
-- pip/Weblate &lt;5.15 (patched: 5.15)
-
----
-
-### Impact&#13;
-&#13;
-It was possible to retrieve user notification settings or list all users via API.&#13;
-&#13;
-### Patches&#13;
-&#13;
-* https://github.com/WeblateOrg/weblate/pull/17256&#13;
-&#13;
-### References&#13;
-&#13;
-Thanks to Hector Ruiz Ruiz &amp; NaxusAI for responsibly disclosing this vulnerability to us.&#13;
-</description>
-      <guid isPermaLink="false">GHSA-3pmh-24wp-xpf4</guid>
-      <category>MEDIUM</category>
-      <category>WeblateOrg/weblate</category>
-      <pubDate>Mon, 15 Dec 2025 14:22:17 +0000</pubDate>
-    </item>
-    <item>
-      <title>[MEDIUM] WeblateOrg/weblate — Over‑permissive webhook endpoint enabling mass repository updates plus component enumeration (CVE-2025-67492)</title>
-      <link>https://github.com/WeblateOrg/weblate/security/advisories/GHSA-pj86-258h-qrvf</link>
-      <description>CVE-2025-67492 · CVSS 5.3 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N) · CWE-1286
-
-Affected:
-- pip/Weblate &lt;5.15 (patched: 5.15)
-
----
-
-### Impact&#13;
-&#13;
-It was possible to trigger repository updates for many repositories via a crafted webhook payload.&#13;
-&#13;
-### Patches&#13;
-&#13;
-* https://github.com/WeblateOrg/weblate/pull/17221&#13;
-&#13;
-### Workarounds&#13;
-&#13;
-Disabling webhooks completely using ENABLE_HOOKS avoids this vulnerability.&#13;
-&#13;
-### References&#13;
-&#13;
-Thanks to Hector Ruiz Ruiz &amp; NaxusAI for responsibly disclosing this vulnerability to us.</description>
-      <guid isPermaLink="false">GHSA-pj86-258h-qrvf</guid>
-      <category>MEDIUM</category>
-      <category>WeblateOrg/weblate</category>
-      <pubDate>Mon, 15 Dec 2025 14:22:14 +0000</pubDate>
-    </item>
-    <item>
-      <title>[MEDIUM] WeblateOrg/weblate — Server-Side Request Forgery while cloning repository (CVE-2025-66407)</title>
-      <link>https://github.com/WeblateOrg/weblate/security/advisories/GHSA-hfpv-mc5v-p9mm</link>
-      <description>CVE-2025-66407 · CVSS 5.0 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:N/A:N) · CWE-352
-
-Affected:
-- pip/Weblate &lt;5.15 (patched: 5.15)
-
----
-
-### Impact&#13;
-The Create Component functionality in Weblate allows authorized users to add new translation components by specifying both a version control system and a source code repository URL to pull from. However, the repository URL field is not validated or sanitized, allowing an attacker to supply arbitrary protocols, hostnames, and IP addresses, including localhost, internal network addresses, and local filenames.&#13;
-&#13;
-When the Mercurial version control system is selected, Weblate exposes the full server-side HTTP response for the provided URL. This effectively creates a server-side request forgery (SSRF) primitive that can probe internal services and return their contents. In addition to accessing internal HTTP endpoints, the behavior also enables local file enumeration by attempting file:// requests. While file contents may not always be returned, the application’s error messages clearly differentiate between files that exist and files that do not, revealing information about the server’s filesystem layout.&#13;
-&#13;
-&#13;
-&#13;
-In cloud environments, this behavior is particularly dangerous, as internal-only endpoints such as cloud metadata services may be accessible, potentially leading to credential disclosure and full environment compromise.&#13;
-&#13;
-### Patches&#13;
-&#13;
-This has been addressed in the Weblate 5.15 release.&#13;
-&#13;
-* https://github.com/WeblateOrg/weblate/pull/17103&#13;
-* https://github.com/WeblateOrg/weblate/pull/17102&#13;
-&#13;
-### Workarounds&#13;
-&#13;
-Removing Mercurial from [VCS_BACKENDS](https://docs.weblate.org/en/latest/admin/config.html#vcs-backends) avoids this vulnerability, as the Git backend is not affected. The Git backend was already configured to block the file protocol and does not expose the HTTP response content in the error message.&#13;
-&#13;
-### References&#13;
-Thanks to Jason Marcello for responsible disclosure.&#13;
-</description>
-      <guid isPermaLink="false">GHSA-hfpv-mc5v-p9mm</guid>
-      <category>MEDIUM</category>
-      <category>WeblateOrg/weblate</category>
-      <pubDate>Mon, 15 Dec 2025 14:22:08 +0000</pubDate>
-    </item>
-    <item>
-      <title>[LOW] WeblateOrg/weblate — Improper invitation validation upon accepting (CVE-2025-64725)</title>
-      <link>https://github.com/WeblateOrg/weblate/security/advisories/GHSA-m6hq-f4w9-qrjj</link>
-      <description>CVE-2025-64725 · CVSS 2.1 (CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:P/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N) · CWE-286
-
-Affected:
-- pip/Weblate &lt;5.15 (patched: 5.15)
-
----
-
-### Impact&#13;
-&#13;
-It was possible to accept an invitation opened by a different user.&#13;
-&#13;
-### Patches&#13;
-&#13;
-* https://github.com/WeblateOrg/weblate/pull/16913&#13;
-&#13;
-### Workarounds&#13;
-&#13;
-Avoid leaving your Weblate sessions with an invitation opened unattended.&#13;
-&#13;
-### References&#13;
-&#13;
-Thanks to Nahid0x for responsibly disclosing this vulnerability to us.&#13;
-</description>
-      <guid isPermaLink="false">GHSA-m6hq-f4w9-qrjj</guid>
-      <category>LOW</category>
-      <category>WeblateOrg/weblate</category>
-      <pubDate>Mon, 15 Dec 2025 14:22:05 +0000</pubDate>
     </item>
   </channel>
 </rss>
