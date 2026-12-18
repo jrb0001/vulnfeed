@@ -7,7 +7,1071 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Thu, 17 Dec 2026 10:45:44 +0000</lastBuildDate>
+    <lastBuildDate>Fri, 18 Dec 2026 10:18:56 +0000</lastBuildDate>
+    <item>
+      <title>[HIGH] opencontainers/runc — tmpcopyup follows symlinks, letting a container sharing a volume read and write host files (CVE-2026-151720)</title>
+      <link>https://github.com/opencontainers/runc/security/advisories/GHSA-xvf6-j2xc-68w3</link>
+      <description>CVE-2026-151720 · CVSS 7.3 (CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:A/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H) · CWE-61, CWE-363
+
+Affected:
+- go/github.com/opencontainers/runc &gt;= 1.0.0-rc3, &lt;= 1.4.4 (patched: 1.4.5)
+- go/github.com/opencontainers/runc &gt;= 1.5.0-rc.1, &lt;= 1.5.3 (patched: 1.5.4)
+- go/github.com/opencontainers/runc &gt;= 1.6.0-rc.1, &lt;= 1.6.0 (patched: 1.6.1)
+
+---
+
+### Summary
+
+The `tmpcopyup` mount option copies the mountpoint's existing contents using a path-based tree walk that follows symlinks. A container sharing a writable volume with another container can race this copy and make runc, running as host root, read host files into the new container or create and overwrite a host file.
+
+### Impact
+
+Only containers with a tmpfs mount using the `tmpcopyup` option are affected. Whether it is used depends on the higher-level tool:
+
+- Podman: used by default for `--tmpfs` and `--mount type=tmpfs`, for the tmpfs mounts added by `--read-only`, and in systemd mode.
+- CRI-O (including when used with Kubernetes): used for containers running systemd, and when `read_only = true` is set in `crio.conf`.
+- Buildah: only if requested, with `RUN --mount=type=tmpfs,tmpcopyup`.
+- Docker, containerd (including when used with Kubernetes), nerdctl, and BuildKit do not use it.
+
+Podman, CRI-O, and Buildah are only affected by this issue when configured to use runc. crun has a similar but separate issue in its implementation of `tmpcopyup`, see CVE-2026-133553 (GHSA-pr58-cg48-f76c).
+
+runc copies the old contents of the mountpoint before `pivot_root`, while `/` is still the host root. The copy follows symlinks, so:
+
+- Host read: a directory swapped for a symlink during the walk makes runc copy host files into the new container's tmpfs. To obtain the data, the attacker also needs access to the new container.
+- Host write: runc recreates symlinks in a staging tmpfs and creates regular files with `os.Create` and `os.Chmod`, which follow symlinks. A name listed twice (first as a symlink, then as a regular file) can make runc write the container's content and mode to the symlink's target on the host.
+
+The attacker needs code in one container that can write to the directory holding another container's `tmpcopyup` mountpoint, for example a shared volume. Both attacks are races; a failed attempt at most makes the second container fail to start, so the attack can be retried whenever such a container is started. It only involves ordinary file operations in the shared volume, so no additional capabilities or host mounts should be needed.
+
+The worst-case impact is creating or overwriting arbitrary host files with attacker-chosen content and mode, which could lead to code execution on the host.
+
+### Affected versions
+
+runc 1.0.0-rc3 to 1.4.4, 1.5.0-rc.1 to 1.5.3, and 1.6.0-rc.1 to 1.6.0.
+
+`doTmpfsCopyUp` in `libcontainer/rootfs_linux.go` uses the vendored `fileutils.CopyDirectory`. The path-based copy was introduced by c7406f707524 ("Support copyup mount extension for tmpfs mounts", 2016), first released in v1.0.0-rc3.
+
+### Patches
+
+Fixed in runc 1.4.5, 1.5.4, and 1.6.1. As per the [support policy](https://github.com/opencontainers/runc/blob/main/RELEASES.md), runc 1.3.x and earlier are no longer supported and will not be patched.
+
+The issue is fixed by the following patches, which need to be backported together (the second one relies on the first one):
+
+- "libct: do not look up the mountpoint path after mount"
+- "tmpcopyup: copy the mountpoint via fds, drop fileutils"
+
+| Branch | Commits |
+|---|---|
+| main | [2c3b7c39](https://github.com/opencontainers/runc/commit/2c3b7c3989701a6826f2ab0c4d3cb383b1bb9884), [a29367bb](https://github.com/opencontainers/runc/commit/a29367bb64dd109b6a98db3aede3833d90768d1e) |
+| release-1.6 | [56f6c6e5](https://github.com/opencontainers/runc/commit/56f6c6e5af0e8f06967efee81fa04d7ee84177c1), [6f69d2d5](https://github.com/opencontainers/runc/commit/6f69d2d58e7ca68e500f34c3d1845f41f08f62b3) |
+| release-1.5 | [710aeefb](https://github.com/opencontainers/runc/commit/710aeefbd83ebf827a2fbaeead933964789da16b), [a6bd3b44](https://github.com/opencontainers/runc/commit/a6bd3b4494504227c4419728128ccf3e9eb5dce2) |
+| release-1.4 | [7dcfb898](https://github.com/opencontainers/runc/commit/7dcfb898bc43aa16648cb324d0f5202c2a2d7f91), [5a6b7fed](https://github.com/opencontainers/runc/commit/5a6b7feddce58168592cd6469e768f6e1338f70a) |
+
+### Workarounds
+
+- Do not use `tmpcopyup` for mountpoints inside volumes shared with other containers. With Podman, where it is the default for `--tmpfs`, add the `notmpcopyup` option, for example `--tmpfs /data/sub:notmpcopyup`.
+- Do not share writable volumes with untrusted containers, including those started from untrusted images.
+- Use user namespaces (with the host root user not mapped into the container) or rootless containers. This does not fix the issue, but limits the access to host files to what the mapped user has.
+
+### References
+
+- Related: GHSA-9493-h29p-rfm2 (CVE-2025-31133), GHSA-xr7r-f8xq-vfvv (CVE-2024-21626), CVE-2021-30465 (GHSA-c3xm-pvg7-gh7r).
+
+### Credit
+
+Found by Anthropic's OSS Scanner (ANT-2026-D3J5KYWE, scan runc-20261116-004).
+</description>
+      <guid isPermaLink="false">GHSA-xvf6-j2xc-68w3</guid>
+      <category>HIGH</category>
+      <category>opencontainers/runc</category>
+      <pubDate>Fri, 18 Dec 2026 06:46:35 +0000</pubDate>
+    </item>
+    <item>
+      <title>[CRITICAL] lxc/incus — Host root or host files through disk devices, VM disks and ID maps</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-9cjr-66cm-2h82</link>
+      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-59, CWE-269, CWE-668
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+A number of issues in the handling of disk devices, virtual machine disks and user namespace ID maps allowed instances to reach host files or to run with host user IDs they shouldn't have.
+
+### Impact
+A user with access to a restricted project can read and write host files or block devices, or get a container mapped to host UID 0, leading to root on the host. Some of the issues are also reachable by local users on the host who aren't allowed to talk to Incus, through directories that were traversable while disks were being attached to an instance. Lesser issues let isolated ID maps overlap across projects and let non-root users in a container gain root in that container.
+
+### Workarounds
+None for restricted projects. Local user exposure can be reduced by restricting access to the Incus data directory.
+
+### Covered issues
+- `cmd/incusd/instance_console.go`: Concurrent VM screenshots bypass symlink fix, QEMU overwrites files as root (ANT-2026-286FEWPM)
+- `internal/server/device/device_utils_disk.go`: Restricted projects can access host block devices via virtiofsd mknod (ANT-2026-LGTZ7AHU)
+- `internal/server/device/disk.go`: Cross-project idmap shift of in-use volume via same-named container (ANT-2026-TBXYKOHB)
+- `internal/server/device/disk.go`: Restricted project can write any host file via cloud-init drive name collision (ANT-2026-LWYSLCNY)
+- `internal/server/device/disk.go`: Symlink escape from restricted disk paths in default project, as host root (ANT-2026-DPNKZOHW)
+- `internal/server/device/disk_initial_copy.go`: initial.copy doesn't shift file capabilities; incus group gets host root (ANT-2026-YRSLWHWF)
+- `internal/server/device/disk_initial_copy.go`: initial.copy writes container uid 0 as host uid 0 on unmapped volumes (ANT-2026-XRPUUMW1)
+- `internal/server/device/tpm.go`: Disk mounted as TPM PID file lets restricted users kill host processes (ANT-2026-K0YBYF13)
+- `internal/server/instance/drivers/driver_common.go`: Isolated idmaps overlap across projects: rebuild drops volatile.idmap.next (ANT-2026-9SM8UEVZ)
+- `internal/server/instance/drivers/driver_lxc.go`: Disk device path traversal lets restricted projects mount host paths (ANT-2026-EUB4IKEW)
+- `internal/server/instance/drivers/driver_lxc.go`: Isolated idmap on a profile lets restricted projects map host users' UIDs (ANT-2026-C64T31JY)
+- `internal/server/instance/drivers/driver_lxc.go`: Rebuilt container still runs as host root on hosts with no idmap range (ANT-2026-QV560YM9)
+- `internal/server/instance/drivers/driver_lxc.go`: Snapshot rename lets restricted projects unmount arbitrary host mounts (ANT-2026-YE0HAPCW)
+- `internal/server/instance/drivers/driver_lxc.go`: incus group members get host root via 0711 devices dir during disk attach (ANT-2026-X4DBBX3D)
+- `internal/server/instance/drivers/driver_qemu.go`: Backing file in VM metadata image lets restricted projects read host files (ANT-2026-XQSCI8AK)
+- `internal/server/instance/drivers/driver_qemu.go`: Local root via setuid files on VM disk shares in 0711 devices directory (ANT-2026-P5NAF9K8)
+- `internal/server/instance/drivers/driver_qemu.go`: VM dependent disk TOCTOU lets restricted projects read and write host files (ANT-2026-XBXUATFZ)
+- `internal/server/project/permissions.go`: TOCTOU in volatile key check lets isolated idmaps overlap across projects (ANT-2026-8FZXAEY0)
+- `shared/idmap/entry.go`: Integer overflow in raw.idmap lets restricted projects map host uid 0 (ANT-2026-TR9G3WCS)
+- `shared/idmap/set_linux.go`: Symlink race in custom volume idmap shift lets incus group gain host root (ANT-2026-5MZ0WTVB)
+- `shared/idmap/set_linux.go`: idmap shift overwrites fscaps rootid, letting users become container root (ANT-2026-88CY5WVB)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-286FEWPM, ANT-2026-5MZ0WTVB, ANT-2026-88CY5WVB, ANT-2026-8FZXAEY0, ANT-2026-9SM8UEVZ, ANT-2026-C64T31JY, ANT-2026-DPNKZOHW, ANT-2026-EUB4IKEW, ANT-2026-K0YBYF13, ANT-2026-LGTZ7AHU, ANT-2026-LWYSLCNY, ANT-2026-P5NAF9K8, ANT-2026-QV560YM9, ANT-2026-TBXYKOHB, ANT-2026-TR9G3WCS, ANT-2026-X4DBBX3D, ANT-2026-XBXUATFZ, ANT-2026-XQSCI8AK, ANT-2026-XRPUUMW1, ANT-2026-YE0HAPCW, ANT-2026-YRSLWHWF.</description>
+      <guid isPermaLink="false">GHSA-9cjr-66cm-2h82</guid>
+      <category>CRITICAL</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:50 +0000</pubDate>
+    </item>
+    <item>
+      <title>[CRITICAL] lxc/incus — Host file access through storage import, migration and backup</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-mmmh-2pg6-8992</link>
+      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-22, CWE-59, CWE-362
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Incus accepts instance and volume data from clients through backup imports, migrations and refreshes. Several of the code paths handling that data trusted names, paths and file types coming from the client, or checked them and then acted on them in separate steps.
+
+### Impact
+A user with access to a restricted project can read and write arbitrary files on the host as root, which allows taking over the host. This includes path traversal through snapshot, volume and pool names, symbolic links placed in imported or migrated data, races between concurrent operations on the same instance, and btrfs specific issues with nested subvolumes. Other projects' volumes can be read, overwritten or deleted the same way.
+
+### Workarounds
+None. Only grant access to users who can be trusted with root on the host until updated.
+
+### Covered issues
+- `cmd/incusd/instance_logs.go`: Metadata strip race lets restricted projects read and write host disks (ANT-2026-CIHSOY73)
+- `cmd/incusd/instances_post.go`: Snapshot path traversal via forwarded client migration treated as cluster move (ANT-2026-5VOEYS1R)
+- `cmd/incusd/migrate_storage_volumes.go`: Custom block volume replaced mid-migration leaks arbitrary host files (ANT-2026-RTBREZTO)
+- `cmd/incusd/storage_volumes_utils.go`: Path traversal in volume backup pool name lets restricted users read host files (ANT-2026-WQNC1Q6F)
+- `internal/server/instance/drivers/driver_lxc.go`: Start steals restore lock: restricted project reads and writes host files (ANT-2026-FEJ58GDN)
+- `internal/server/instance/instance_utils.go`: Unvalidated snapshot devices let restricted projects delete any host directory (ANT-2026-2V9X6BY7)
+- `internal/server/storage/backend.go`: Backup import symlink swap lets restricted projects access host files as root (ANT-2026-USET1WXD)
+- `internal/server/storage/backend.go`: Dependent volume refresh lets source overwrite and delete unrelated volumes (ANT-2026-YHZFX9LW)
+- `internal/server/storage/backend.go`: Over-long path aborts stripMetadata, giving root access to host files (ANT-2026-347WX77B)
+- `internal/server/storage/backend.go`: Tar option injection via dependent volume device name in backup import (ANT-2026-4XZ8BNGV)
+- `internal/server/storage/drivers/driver_btrfs_utils.go`: Path traversal in migration snapshot names: restricted client writes host files (ANT-2026-5QRHSOIP)
+- `internal/server/storage/drivers/driver_btrfs_utils.go`: Restricted project escape: btrfs backup import takes a symlink as the volume (ANT-2026-88QNF4QX)
+- `internal/server/storage/drivers/driver_btrfs_utils.go`: btrfs nested subvolume symlink race: cross-project access, host file writes (ANT-2026-ARVUJBMO)
+- `internal/server/storage/drivers/driver_btrfs_utils.go`: btrfs subvolume list newline injection allows cross-project read and write (ANT-2026-GUYVIPBH)
+- `internal/server/storage/drivers/driver_btrfs_volumes.go`: Import lets restricted users own the container directory and get host root (ANT-2026-42AIX2J6)
+- `internal/server/storage/drivers/driver_btrfs_volumes.go`: Path traversal in btrfs refresh migration leaks other projects' volumes (ANT-2026-AZ22W1A0)
+- `internal/server/storage/drivers/driver_btrfs_volumes.go`: btrfs migration follows symlinks: restricted client writes host files as root (ANT-2026-G5K7X45A)
+- `internal/server/storage/drivers/generic_vfs.go`: Restricted client can read any host file via ISO volume snapshot migration (ANT-2026-EWDLI0OT)
+- `internal/server/storage/quota/projectquota.go`: Symlink race in dir quota walk clears volume quotas of other projects (ANT-2026-VKEI1FTH)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-2V9X6BY7, ANT-2026-347WX77B, ANT-2026-42AIX2J6, ANT-2026-4XZ8BNGV, ANT-2026-5QRHSOIP, ANT-2026-5VOEYS1R, ANT-2026-88QNF4QX, ANT-2026-ARVUJBMO, ANT-2026-AZ22W1A0, ANT-2026-CIHSOY73, ANT-2026-EWDLI0OT, ANT-2026-FEJ58GDN, ANT-2026-G5K7X45A, ANT-2026-GUYVIPBH, ANT-2026-RTBREZTO, ANT-2026-USET1WXD, ANT-2026-VKEI1FTH, ANT-2026-WQNC1Q6F, ANT-2026-YHZFX9LW.</description>
+      <guid isPermaLink="false">GHSA-mmmh-2pg6-8992</guid>
+      <category>CRITICAL</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:50 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Privileged helpers, syscall interception and local users</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-469m-f5qw-rx5q</link>
+      <description>CVSS 8.8 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-269, CWE-367
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Incus runs helper processes as root to act inside instances and can intercept selected system calls on behalf of containers. Several of those helpers trusted paths, process names or process IDs controlled by the instance or by other local users.
+
+### Impact
+Members of the `incus` group (restricted to their own project through `incus-user`) can gain root on the host by impersonating the control socket of a container. Root in a container can use system call interception (when enabled) to read host memory, bypass file permissions on host owned directories, or signal processes outside of the container. Restricted project users can read host files through the DHCP client helper, signal host processes, and replace root owned sockets. Proxy devices could listen on more addresses than configured and ignore the PROXY protocol setting.
+
+### Workarounds
+Don't enable `security.syscalls.intercept.*` for untrusted containers. Don't add untrusted users to the `incus` group.
+
+### Covered issues
+- `cmd/incusd/dev_incus.go`: Container impersonation in dev_incus: process name bypasses NSpid check (ANT-2026-K0MEXH4L)
+- `cmd/incusd/main_forkfile.go`: forkfile leaks host net and IPC namespace info to restricted projects (ANT-2026-3W0ESUHN)
+- `cmd/incusd/main_forknet.go`: forknet dhcp follows symlinks: restricted projects can read host files (ANT-2026-V49CW9IX)
+- `cmd/incusd/main_forkproxy.go`: Non-NAT proxy device on 0.0.0.0 also listens on all IPv6 addresses (ANT-2026-XX9M1LVH)
+- `cmd/incusd/main_forkproxy.go`: forkproxy follows user symlinks in listen path, replacing root-owned sockets (ANT-2026-AZEEPZUD)
+- `cmd/incusd/main_forkproxy.go`: forkproxy ignores proxy_protocol set to yes, allowing client IP spoofing (ANT-2026-UD05D2AB)
+- `cmd/incusd/main_forksyscall.go`: Intercepted FUSE mounts run as container root for non-root callers (ANT-2026-1TO75SH5)
+- `cmd/incusd/main_forksyscall.go`: PID namespace escape in FUSE mount interception lets a container kill others (ANT-2026-RI7CYMJU)
+- `cmd/incusd/main_forksyscall.go`: mknod interception lets container root bypass DAC on host-owned dirs (ANT-2026-RQ1MOATD)
+- `internal/server/instance/drivers/driver_lxc.go`: Cross-project exec via LXC command socket hash collision on long names (ANT-2026-XHLERH96)
+- `internal/server/instance/drivers/driver_lxc.go`: Spoofed liblxc command socket gives incus group members host root (ANT-2026-F1URR4LC)
+- `internal/server/instance/drivers/driver_qemu.go`: findQemuPID: fake QEMU process from any local user blocks VM stop and start (ANT-2026-W8YOGHC4)
+- `internal/server/seccomp/seccomp.go`: BPF interception lets container root read arbitrary host memory (ANT-2026-PYK9MGUB)
+- `internal/server/seccomp/seccomp.go`: mknod interception lets users overmount any file to gain container root (ANT-2026-XHY61KF8)
+- `internal/server/seccomp/seccomp.go`: mount.shift idmap probe mounts host disks chosen by any container user (ANT-2026-539S7XB4)
+- `internal/server/seccomp/seccomp.go`: seccomp: late reply on reused fd allows cross-project data injection (ANT-2026-ICM6EFRA)
+- `internal/server/storage/drivers/driver_cephobject_utils.go`: cephobject: radosgw-admin command line leaks S3 secrets to local users (ANT-2026-LS38PFM6)
+- `internal/server/storage/drivers/volume.go`: forkfile PID reuse lets a restricted project SIGKILL host processes (ANT-2026-X21FN20I)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-1TO75SH5, ANT-2026-3W0ESUHN, ANT-2026-539S7XB4, ANT-2026-AZEEPZUD, ANT-2026-F1URR4LC, ANT-2026-ICM6EFRA, ANT-2026-K0MEXH4L, ANT-2026-LS38PFM6, ANT-2026-PYK9MGUB, ANT-2026-RI7CYMJU, ANT-2026-RQ1MOATD, ANT-2026-UD05D2AB, ANT-2026-V49CW9IX, ANT-2026-W8YOGHC4, ANT-2026-X21FN20I, ANT-2026-XHLERH96, ANT-2026-XHY61KF8, ANT-2026-XX9M1LVH.</description>
+      <guid isPermaLink="false">GHSA-469m-f5qw-rx5q</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:49 +0000</pubDate>
+    </item>
+    <item>
+      <title>[CRITICAL] lxc/incus — Authentication, certificates and authorization drivers</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-9xfr-whgh-vrvr</link>
+      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-287, CWE-295, CWE-863
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Several issues were found in how Incus authenticates clients and decides what they can access, across TLS certificates (including PKI mode), OIDC, OpenFGA and the scriptlet authorizer.
+
+### Impact
+A restricted TLS client can, depending on the setup:
+- have a request authorized against the wrong project when the project lookup fails, leading to unrestricted access;
+- escape its restriction when its certificate was issued by a CA present in the trust store;
+- create resources in the default project through a project it has no access to;
+- obtain cluster join tokens and other operation secrets on clusters;
+- reach other projects' volumes through a second cluster member.
+
+A client whose certificate was removed could remain trusted for a short time. OpenFGA users could see leases of shared networks and cause incomplete listings for administrators. Scriptlet authorizer setups received unverified certificate chains.
+
+### Workarounds
+None.
+
+### Covered issues
+- `client/incus_oidc.go`: OIDC login passes remote-chosen URI to xdg-open without scheme check (ANT-2026-R1WMULI3)
+- `cmd/incusd/api_1.0.go`: Failed config update enables OIDC but not OpenFGA, giving full access (ANT-2026-SHNFT5BA)
+- `cmd/incusd/certificates.go`: Race between certificate cache reloads lets a removed client stay trusted (ANT-2026-3SJJS0AF)
+- `cmd/incusd/certificates.go`: Restricted CA-issued certificate escapes restriction via self-renewal (ANT-2026-B4WOG9P2)
+- `cmd/incusd/certificates.go`: Restricted client can swap its cert for a CA's, restricting CA-issued admins (ANT-2026-Z930UK8B)
+- `cmd/incusd/daemon.go`: Cluster joiner client type accepted from any client, exposing other projects' network leases
+- `cmd/incusd/daemon.go`: Creating via an inaccessible project bypasses the default project's restrictions (ANT-2026-BDAN7UAO)
+- `cmd/incusd/daemon.go`: Restricted and metrics certificates can authenticate as their CA entry (ANT-2026-0QZW10TK)
+- `cmd/incusd/daemon.go`: allowPermission fails open on cancelled requests, leading to host root (ANT-2026-XCXMQNRZ)
+- `cmd/incusd/instance_post.go`: Instance move attaches profiles and custom volumes the caller cannot view
+- `cmd/incusd/instances_post.go`: Clustered refresh from a migration source overwrites an instance without edit access
+- `cmd/incusd/operations.go`: Secret check bypass in forwarded operation wait leaks trust tokens (ANT-2026-IBZL6FRS)
+- `cmd/incusd/storage_buckets.go`: Access check before body read lets revoked clients create bucket keys (ANT-2026-VLK3HV83)
+- `internal/server/auth/driver_openfga.go`: OpenFGA ListObjects cap lets a tenant truncate admins' listings (ANT-2026-JN0PWN3D)
+- `internal/server/auth/driver_openfga.go`: OpenFGA sync: name with # fails whole chunk, locking out other projects (ANT-2026-Y8MVOD3V)
+- `internal/server/auth/driver_openfga_model.openfga`: OpenFGA: shared networks leak default project leases to tenant viewers (ANT-2026-2RPATZB4)
+- `internal/server/auth/driver_scriptlet.go`: Scriptlet TLS chain is unverified past the leaf, allowing CA spoofing (ANT-2026-78NXYPG1)
+- `internal/server/auth/driver_scriptlet.go`: Scriptlet authorizer: restricted TLS client escapes its projects via JWT (ANT-2026-TEK7JEEU)
+- `internal/server/cluster/connect.go`: Second-hop auth bypass in cluster.Connect exposes other projects' volumes (ANT-2026-GO3L74MH)
+- `internal/server/util/http.go`: Restricted CA entry bypass via random match to parent CA entry (ANT-2026-D3NCWDOV)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-0QZW10TK, ANT-2026-2RPATZB4, ANT-2026-3SJJS0AF, ANT-2026-78NXYPG1, ANT-2026-B4WOG9P2, ANT-2026-BDAN7UAO, ANT-2026-D3NCWDOV, ANT-2026-GO3L74MH, ANT-2026-IBZL6FRS, ANT-2026-JN0PWN3D, ANT-2026-R1WMULI3, ANT-2026-SHNFT5BA, ANT-2026-TEK7JEEU, ANT-2026-VLK3HV83, ANT-2026-XCXMQNRZ, ANT-2026-Y8MVOD3V, ANT-2026-Z930UK8B.</description>
+      <guid isPermaLink="false">GHSA-9xfr-whgh-vrvr</guid>
+      <category>CRITICAL</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:48 +0000</pubDate>
+    </item>
+    <item>
+      <title>[CRITICAL] lxc/incus — Project restriction bypass</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-xhhv-92x4-p6r2</link>
+      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-362, CWE-863
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Restricted projects limit which configuration keys, devices and storage their users can use. A number of code paths either skipped those checks or applied them to different data than what ended up being used.
+
+### Impact
+A user with access to a restricted project can set configuration it isn't allowed to (including `raw.lxc`, which leads to root on the host), attach host devices it isn't allowed to, use storage pools and volumes outside of its project, replace another instance's root filesystem, and keep access to devices after they were removed. Races between instance updates, renames, moves and profile updates are the main vector; others are specific to unix, USB and hotplug devices, VM state, storage buckets and dependent volumes.
+
+### Workarounds
+None.
+
+### Covered issues
+- `cmd/incusd/api_project.go`: Default project profiles bypass restrictions if features.profiles is unset (ANT-2026-T8EX1HAT)
+- `cmd/incusd/api_project.go`: Forced project deletion removes default project volumes chosen by a tenant (ANT-2026-4RWSG0ZQ)
+- `cmd/incusd/api_project.go`: Race in forced project deletion leaves new instances running untracked (ANT-2026-R4Q8JL6B)
+- `cmd/incusd/instance_post.go`: Rename+move checks name only in target project, replaces another's rootfs (ANT-2026-DKJ3M2W9)
+- `cmd/incusd/instance_post.go`: Stateless cluster move of a starting container leaves it running untracked (ANT-2026-3W2FQBJU)
+- `cmd/incusd/instances_post.go`: Project restriction bypass via profile update during instance creation (ANT-2026-C8GUFRQG)
+- `cmd/incusd/instances_post.go`: Refresh migration writes stale device list, bypassing project restrictions (ANT-2026-Y7CMHUZO)
+- `cmd/incusd/profiles_utils.go`: Profile update race bypasses project restrictions and limits (ANT-2026-B5NMEWEN)
+- `cmd/incusd/storage_buckets.go`: Storage bucket import bypasses project storage pool restrictions (ANT-2026-4LX2669Q)
+- `cmd/incusd/storage_volumes.go`: Cross-member volume move checks permission on destination, not source (ANT-2026-NWO0Y0JE)
+- `cmd/incusd/storage_volumes.go`: Cross-project volume move re-points disks to volumes the client cannot access (ANT-2026-R2DN5JC7)
+- `internal/server/device/device_utils_unix.go`: Container keeps access to removed Unix or TPM device if path has a dot (ANT-2026-Z3ZL1XM2)
+- `internal/server/device/device_utils_unix.go`: File-type bits in unix-char mode bypass restricted.devices.unix-block (ANT-2026-T63D9D1W)
+- `internal/server/device/device_utils_unix.go`: unix-char TOCTOU on nested Incus exposes other projects' files read-write (ANT-2026-MEJEZMJL)
+- `internal/server/device/device_utils_unix_hotplug_events.go`: Stale unix-hotplug and usb event handlers bypass project restrictions (ANT-2026-NF5IUW2Y)
+- `internal/server/device/unix_hotplug.go`: unix-hotplug on start passes through devices matching any filter, not all (ANT-2026-LIKDABB6)
+- `internal/server/instance/drivers/driver_common.go`: @startup snapshots bypass restricted.snapshots (ANT-2026-UCGWCETM)
+- `internal/server/instance/drivers/driver_common.go`: Rebuild keeps stateful flag: root CRIU restore of image-supplied state (ANT-2026-FB2VEEIQ)
+- `internal/server/instance/drivers/driver_qemu.go`: Deleting a VM in Error state leaves QEMU running, bypassing project limits (ANT-2026-S86ORIFK)
+- `internal/server/instance/drivers/driver_qemu.go`: Guest CD eject race undoes NIC removal, bypassing project restrictions (ANT-2026-W7X1WYHK)
+- `internal/server/instance/drivers/driver_qemu_stateful.go`: Crafted VM boot state bypasses project restrictions and crashes incusd (ANT-2026-W0W1RXXW)
+- `internal/server/project/permissions.go`: Project unset skips restriction conflict check, lets tenant mount any host dir (ANT-2026-2WE8RUIY)
+- `internal/server/project/permissions.go`: Rename race in instance update lets restricted projects set raw.lxc (ANT-2026-HZ6HG0IT)
+- `internal/server/project/permissions.go`: Restricted projects can set linstor.raw.*, including DRBD handlers (ANT-2026-OQW2RD59)
+- `internal/server/project/permissions.go`: Restricted projects can unset volatile keys, leaking tap devices and vGPUs (ANT-2026-GBLN8YVG)
+- `internal/server/storage/backend.go`: Dependent disks let restricted clients create default project volumes (ANT-2026-9SXGS3N8)
+- `internal/server/storage/backend.go`: block.create_options restriction bypass via migrated dependent volumes (ANT-2026-WNZOJJP5)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-2WE8RUIY, ANT-2026-3W2FQBJU, ANT-2026-4LX2669Q, ANT-2026-4RWSG0ZQ, ANT-2026-9SXGS3N8, ANT-2026-B5NMEWEN, ANT-2026-C8GUFRQG, ANT-2026-DKJ3M2W9, ANT-2026-FB2VEEIQ, ANT-2026-GBLN8YVG, ANT-2026-HZ6HG0IT, ANT-2026-LIKDABB6, ANT-2026-MEJEZMJL, ANT-2026-NF5IUW2Y, ANT-2026-NWO0Y0JE, ANT-2026-OQW2RD59, ANT-2026-R2DN5JC7, ANT-2026-R4Q8JL6B, ANT-2026-S86ORIFK, ANT-2026-T63D9D1W, ANT-2026-T8EX1HAT, ANT-2026-UCGWCETM, ANT-2026-W0W1RXXW, ANT-2026-W7X1WYHK, ANT-2026-WNZOJJP5, ANT-2026-Y7CMHUZO, ANT-2026-Z3ZL1XM2.</description>
+      <guid isPermaLink="false">GHSA-xhhv-92x4-p6r2</guid>
+      <category>CRITICAL</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:47 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Project limits bypass</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-4pfg-3rf2-jc99</link>
+      <description>CVSS 7.7 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:H) · CWE-770
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Project limits (`limits.disk`, `limits.memory`, `limits.cpu`, `limits.processes` and per-pool disk limits) weren't enforced in a number of situations.
+
+### Impact
+A user with access to a restricted project can use more disk space, memory or CPU than the project allows, up to exhausting the resources of the host or of a storage pool. This covers failed updates leaving the new size or limit in place, memory and CPU hotplug on virtual machines, volume resize and import paths, data copied by `initial.copy`, uploads, and processing done by the host on behalf of the guest (DHCP client, image cache).
+
+### Workarounds
+None.
+
+### Covered issues
+- `cmd/incusd/api_internal.go`: VM onresize parses decimal size as hex, bypassing limits.disk on Ceph (ANT-2026-IJ6IEMJM)
+- `cmd/incusd/instance_exec.go`: Exec into a frozen cgroup leaks forkexec helpers past limits.processes (ANT-2026-7XXVU5ZH)
+- `cmd/incusd/instances_post.go`: Migration refresh relabels root disk pool, bypassing limits.disk.pool (ANT-2026-858VB9EW)
+- `cmd/incusd/main_forknet.go`: forknet DHCPv6: compression pointers let guests burn CPU outside their limits (ANT-2026-17ZFCCNJ)
+- `cmd/incusd/main_forknet.go`: forknet dhcp memory grows with guest routes, bypassing limits.memory (ANT-2026-FR18W8VA)
+- `cmd/incusd/profiles.go`: Profile updates can skip other cluster members, exceeding project limits (ANT-2026-9VBEAWBZ)
+- `cmd/incusd/profiles_utils.go`: Adding a profile root disk on another pool bypasses project disk limits (ANT-2026-2E42ZTRI)
+- `internal/server/device/disk.go`: Volume idmap shift reverts concurrent resize in DB, bypassing limits.disk (ANT-2026-AC47D5OW)
+- `internal/server/device/disk_initial_copy.go`: initial.copy bypasses volume quota and limits.disk on dir pools (ANT-2026-JCY27HSP)
+- `internal/server/instance/drivers/driver_common.go`: Failed instance update leaves root disk resized, bypassing limits.disk (ANT-2026-WI61U7QQ)
+- `internal/server/instance/drivers/driver_common.go`: Snapshot restore skips resizing invalid root disk, bypassing limits.disk (ANT-2026-SQHLCRU3)
+- `internal/server/instance/drivers/driver_lxc.go`: Failed container update doesn't revert cgroup limits, bypassing project limits (ANT-2026-7QMUY4QI)
+- `internal/server/instance/drivers/driver_qemu.go`: Memory hotplug ignores existing DIMMs, letting VMs exceed project limits (ANT-2026-8F6PW87S)
+- `internal/server/instance/drivers/driver_qemu.go`: Project limits bypass: VM keeps hotplugged memory after failed update (ANT-2026-W4QITEEV)
+- `internal/server/instance/drivers/driver_qemu.go`: Project limits.cpu bypass: setCPUs trusts the guest to unplug vCPUs (ANT-2026-RQWGDSP5)
+- `internal/server/instance/drivers/driver_qemu.go`: Unbounded VM dirty bitmaps let restricted projects exceed limits.memory (ANT-2026-R5CNGGLX)
+- `internal/server/project/permissions.go`: Custom volume resize bypasses project disk limits (ANT-2026-Z88O86Z5)
+- `internal/server/project/permissions.go`: Upload quota ignores limits.disk.pool, restricted users can fill host disk (ANT-2026-2Y5GRGRB)
+- `internal/server/storage/backend.go`: limits.disk bypass: custom volume resize not recorded if VM notification fails (ANT-2026-VM7ANTZ3)
+- `internal/server/storage/drivers/driver_zfs_volumes.go`: ZFS optimized custom volume import sets no quota (limits.disk bypass) (ANT-2026-YJQRUSI5)
+- `shared/simplestreams/simplestreams.go`: Unbounded simplestreams cache lets restricted clients bypass limits.disk (ANT-2026-2TFPVWGA)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-17ZFCCNJ, ANT-2026-2E42ZTRI, ANT-2026-2TFPVWGA, ANT-2026-2Y5GRGRB, ANT-2026-7QMUY4QI, ANT-2026-7XXVU5ZH, ANT-2026-858VB9EW, ANT-2026-8F6PW87S, ANT-2026-9VBEAWBZ, ANT-2026-AC47D5OW, ANT-2026-FR18W8VA, ANT-2026-IJ6IEMJM, ANT-2026-JCY27HSP, ANT-2026-R5CNGGLX, ANT-2026-RQWGDSP5, ANT-2026-SQHLCRU3, ANT-2026-VM7ANTZ3, ANT-2026-W4QITEEV, ANT-2026-WI61U7QQ, ANT-2026-YJQRUSI5, ANT-2026-Z88O86Z5.</description>
+      <guid isPermaLink="false">GHSA-4pfg-3rf2-jc99</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:46 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] lxc/incus — Bridge firewall and ACL bypass</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-qhf5-vw86-j8pf</link>
+      <description>CVSS 6.5 (CVSS:3.1/AV:A/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:L) · CWE-284, CWE-290
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Network ACLs and the `security.*_filtering` options on bridged NICs could be bypassed by an instance.
+
+### Impact
+An instance on a managed bridge can get traffic past ACL drop rules (double tagged frames, a window during bridge updates and daemon restarts), and can spoof IPv6 neighbor discovery, router solicitation and DHCPv6 packets despite `security.ipv6_filtering`. Instances in the default project could strip ACLs from NICs in projects with a dot in their name.
+
+### Workarounds
+None.
+
+### Covered issues
+- `internal/server/firewall/drivers/drivers_nftables.go`: Chain name collision lets default project strip NIC ACLs in dotted projects (ANT-2026-2JYT83GK)
+- `internal/server/firewall/drivers/drivers_nftables.go`: Network ACL bypass during bridge update or incusd restart (nftables) (ANT-2026-R0NYXBXZ)
+- `internal/server/firewall/drivers/drivers_nftables.go`: QinQ (802.1ad) frames bypass ACL drop rules on bridged NICs (ANT-2026-FDFSZ089)
+- `internal/server/firewall/drivers/drivers_nftables_templates.go`: security.ipv6_filtering bypass via spoofed link-local RS and DHCPv6 (ANT-2026-GSVRF8GG)
+- `internal/server/firewall/drivers/drivers_nftables_templates.go`: security.ipv6_filtering bypass: NDP spoofing via extension headers (ANT-2026-FXY33G33)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-2JYT83GK, ANT-2026-FDFSZ089, ANT-2026-FXY33G33, ANT-2026-GSVRF8GG, ANT-2026-R0NYXBXZ.</description>
+      <guid isPermaLink="false">GHSA-qhf5-vw86-j8pf</guid>
+      <category>MEDIUM</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:45 +0000</pubDate>
+    </item>
+    <item>
+      <title>[CRITICAL] lxc/incus — NIC devices and host networking</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-66v4-3jhg-897x</link>
+      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:H/A:H) · CWE-284, CWE-863
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Network devices attach instances to host interfaces, bridges and routing tables. Several NIC types allowed restricted projects to reach networks or host interfaces outside of what `restricted.networks.access` and related keys allow.
+
+### Impact
+A user with access to a restricted project can attach instances to host bridges and interfaces it isn't allowed to use (through routed NIC `vrf`, SR-IOV selection by PCI address or vendor, managed networks in the default project, and recovery of host interfaces after a daemon restart), take over host or other projects' IP addresses through routed NIC routes, signal host processes through a crafted parent name, bring down host interfaces, and hijack network forwards through proxy devices. MAC, IP and ACL filtering wasn't applied on bridges managed by Open vSwitch.
+
+### Workarounds
+None.
+
+### Covered issues
+- `cmd/incusd/networks.go`: Restricted certificates bypass host interface hiding via the default project (ANT-2026-RGMMWRC8)
+- `internal/server/device/nic_bridged.go`: Bridged NIC MAC, IP and ACL filtering not enforced on OVS bridges (ANT-2026-B1D7P3KB)
+- `internal/server/device/nic_bridged.go`: Bridged NIC loses VLAN and port isolation on orphaned veth recovery (ANT-2026-PUX207HS)
+- `internal/server/device/nic_bridged.go`: Bridged NIC parent path traversal lets restricted users SIGHUP host processes (ANT-2026-4U9NKNK9)
+- `internal/server/device/nic_bridged.go`: Orphaned veth recovery lets restricted projects bridge any host interface (ANT-2026-A1830RUP)
+- `internal/server/device/nic_physical.go`: Restricted project can bring down host interface via detached physical NIC (ANT-2026-4P8I9GRR)
+- `internal/server/device/nic_routed.go`: Routed NIC host_tables 255 lets restricted projects take over the host's IPs (ANT-2026-13CB0WJE)
+- `internal/server/device/nic_routed.go`: Routed NIC replaces existing host routes, allowing cross-project IP takeover (ANT-2026-K3TMB62J)
+- `internal/server/device/nic_routed.go`: Routed NIC vrf bypasses restricted.networks.access to join any bridge (ANT-2026-9B5HSOSU)
+- `internal/server/device/nic_routed.go`: Routed NIC with vrf leaks routes into main table, bypassing the VRF (ANT-2026-EZQ1JAA7)
+- `internal/server/device/proxy.go`: Proxy device can hijack other projects' forwards: only last network checked (ANT-2026-JZLDE0KO)
+- `internal/server/device/proxy.go`: Proxy device leaks NAT rules and forkproxy if guest stops during startup (ANT-2026-D9A6B362)
+- `internal/server/network/driver_common.go`: Restricted project can delete a bridge's state dir via same-named OVN network (ANT-2026-09XU84DF)
+- `internal/server/project/permissions.go`: SR-IOV NICs using pci or vendorid bypass restricted.networks.access (ANT-2026-OGFGYZDU)
+- `internal/server/project/project.go`: restricted.networks.access bypass in default project via managed networks (ANT-2026-GWG75DKA)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-09XU84DF, ANT-2026-13CB0WJE, ANT-2026-4P8I9GRR, ANT-2026-4U9NKNK9, ANT-2026-9B5HSOSU, ANT-2026-A1830RUP, ANT-2026-B1D7P3KB, ANT-2026-D9A6B362, ANT-2026-EZQ1JAA7, ANT-2026-GWG75DKA, ANT-2026-JZLDE0KO, ANT-2026-K3TMB62J, ANT-2026-OGFGYZDU, ANT-2026-PUX207HS, ANT-2026-RGMMWRC8.</description>
+      <guid isPermaLink="false">GHSA-66v4-3jhg-897x</guid>
+      <category>CRITICAL</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:45 +0000</pubDate>
+    </item>
+    <item>
+      <title>[CRITICAL] lxc/incus — OVN cross-project addresses, routes and peering</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-234r-wp98-35x8</link>
+      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:H/A:H) · CWE-863
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+On OVN networks, addresses, routes, NAT entries and peerings requested by one project weren't sufficiently checked against what the project is allowed to use and against what other projects already use.
+
+### Impact
+A user with access to a restricted project using OVN can use external addresses outside of `restricted.networks.subnets`, redirect or intercept traffic for addresses belonging to other projects or to the uplink network, have arbitrary prefixes announced over BGP, claim another instance's DNS name or dynamic address, peer with networks it isn't allowed to, remove other projects' routes and NAT rules, and learn about other projects' networks.
+
+### Workarounds
+None. Not affected when OVN isn't used.
+
+### Covered issues
+- `internal/server/device/nic_ovn.go`: OVN NIC can take another project's dynamic IP as its static IP (ANT-2026-NYZG9NO4)
+- `internal/server/device/nic_ovn.go`: OVN NIC ipv4.routes lets restricted projects reroute shared networks (ANT-2026-MKOSRD0N)
+- `internal/server/device/nic_ovn.go`: OVN NIC removal leaks DHCPv4 reservations, starving other projects of IPs (ANT-2026-MPMBAL2N)
+- `internal/server/device/nic_ovn.go`: OVN NIC without static IP can claim another project's instance DNS name (ANT-2026-ZXQ2BIDR)
+- `internal/server/device/nic_ovn.go`: OVN NICs on shared networks bypass restricted.networks.subnets (ANT-2026-Y3VN1CJJ)
+- `internal/server/network/driver_common.go`: Isolated OVN networks let restricted projects announce any BGP prefix (ANT-2026-MSCUUTPA)
+- `internal/server/network/driver_common.go`: OVN child network listen addresses can be claimed by other projects (ANT-2026-17QIBRL0)
+- `internal/server/network/driver_ovn.go`: Cross-project DoS: profiles bypass OVN external route overlap check (ANT-2026-PCO3U5ZC)
+- `internal/server/network/driver_ovn.go`: Failed OVN PeerCreate leaves another project's network undeletable (ANT-2026-9HQ9PSFA)
+- `internal/server/network/driver_ovn.go`: Isolated OVN network stays on uplink while its IP goes to another project (ANT-2026-XSVES8Q5)
+- `internal/server/network/driver_ovn.go`: OVN ACL bypass by spoofing @internal addresses from the uplink (ANT-2026-E20M7V8N)
+- `internal/server/network/driver_ovn.go`: OVN NIC routes let a restricted project remove the subnet from @internal (ANT-2026-LFS65NX0)
+- `internal/server/network/driver_ovn.go`: OVN NIC stop deletes other projects' SNAT rules sharing its external IP (ANT-2026-OS6YDH1C)
+- `internal/server/network/driver_ovn.go`: OVN child networks bypass restricted.networks.subnets on parent uplink change (ANT-2026-22OHLPU6)
+- `internal/server/network/driver_ovn.go`: OVN peer creation reveals other projects' child networks and their parents (ANT-2026-IU2JQ1DJ)
+- `internal/server/network/driver_ovn.go`: OVN transit switch name collision allows cross-project peering (ANT-2026-6ZX6F1UH)
+- `internal/server/network/driver_ovn.go`: Restricted project can claim another project's OVN NAT address as external route (ANT-2026-WFQ8J2OI)
+- `internal/server/network/driver_ovn.go`: Restricted project can claim another project's OVN router IP as NAT address (ANT-2026-94RYNB6Z)
+- `internal/server/network/driver_ovn.go`: Restricted project can claim uplink instance IPs as OVN external routes (ANT-2026-ZMOLPNPN)
+- `internal/server/network/driver_ovn.go`: Restricted projects can spoof uplink gateway MAC via OVN bridge.hwaddr (ANT-2026-WSNED07Q)
+- `internal/server/network/ovn/ovn_nb_actions.go`: OVN NIC stop deletes other projects' same-prefix routes, incl. default route (ANT-2026-PN1EH4B0)
+- `internal/server/network/ovn/ovn_sb_actions.go`: OVN LB health lookup ignores logical port: cross-project leak, BGP withdrawal (ANT-2026-82AJ7AVI)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-17QIBRL0, ANT-2026-22OHLPU6, ANT-2026-6ZX6F1UH, ANT-2026-82AJ7AVI, ANT-2026-94RYNB6Z, ANT-2026-9HQ9PSFA, ANT-2026-E20M7V8N, ANT-2026-IU2JQ1DJ, ANT-2026-LFS65NX0, ANT-2026-MKOSRD0N, ANT-2026-MPMBAL2N, ANT-2026-MSCUUTPA, ANT-2026-NYZG9NO4, ANT-2026-OS6YDH1C, ANT-2026-PCO3U5ZC, ANT-2026-PN1EH4B0, ANT-2026-WFQ8J2OI, ANT-2026-WSNED07Q, ANT-2026-XSVES8Q5, ANT-2026-Y3VN1CJJ, ANT-2026-ZMOLPNPN, ANT-2026-ZXQ2BIDR.</description>
+      <guid isPermaLink="false">GHSA-234r-wp98-35x8</guid>
+      <category>CRITICAL</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:44 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] lxc/incus — OVN ACL enforcement gaps</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-2g8f-c4c7-2w87</link>
+      <description>CVSS 5.4 (CVSS:3.1/AV:A/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N) · CWE-284
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Network ACLs on OVN networks weren't enforced as configured in several situations.
+
+### Impact
+Traffic that ACLs are meant to drop can reach its destination: through the NIC default action, when the source spoofs an address, for peers which add networks later, for rules using a CIDR with host bits set, for address sets which were emptied, and for DHCP ports. A restricted project user can also prevent administrators from editing or assigning ACLs.
+
+### Workarounds
+None. Not affected when OVN isn't used.
+
+### Covered issues
+- `internal/server/network/acl/acl_ovn.go`: OVN ACL drop rules for a peer miss child networks it adds later (ANT-2026-HVAFMN6J)
+- `internal/server/network/acl/acl_ovn.go`: OVN ACL drop rules silently ignored for CIDRs with host bits set (ANT-2026-NFFOLM4Z)
+- `internal/server/network/acl/acl_ovn.go`: OVN ACL egress allow rules override receiving NIC's ingress default (ANT-2026-Y8FY9KTJ)
+- `internal/server/network/acl/acl_ovn.go`: OVN baseline DHCP rule allows UDP 67 and 547 anywhere despite default reject (ANT-2026-HY6D6688)
+- `internal/server/network/acl/acl_ovn.go`: OVN egress ACLs match on source IP, not NIC, so guests can bypass them (ANT-2026-E4B7QE7O)
+- `internal/server/network/acl/acl_ovn.go`: OVN port group cleanup matches ACL IDs by prefix, new NICs get stale rules (ANT-2026-XLJAFCUF)
+- `internal/server/network/acl/acl_ovn.go`: OVN: referenced ACLs can lack port groups, leaving drop rules unenforced (ANT-2026-F5RFXA4C)
+- `internal/server/network/acl/acl_ovn.go`: Restricted project can block OVN ACL assignment via long NIC device name (ANT-2026-ACU2Y9IW)
+- `internal/server/network/acl/acl_ovn.go`: Restricted project can block edits to OVN ACLs with peer rules via NIC (ANT-2026-H8UH6IUL)
+- `internal/server/network/acl/acl_ovn.go`: Restricted projects can bypass OVN ACL drop rules via NIC default action (ANT-2026-DNFF7PR8)
+- `internal/server/network/driver_common.go`: Network peer in-use check misses egress ACL rules, leaving stale OVN ACLs (ANT-2026-A7CVBG9F)
+- `internal/server/network/driver_ovn.go`: OVN ACL default action change leaves running NICs in allow-first port groups (ANT-2026-BE0MAWCS)
+- `internal/server/network/ovn/ovn_nb_actions.go`: OVN address sets cannot be emptied, ACLs still allow the removed address (ANT-2026-CO7O4NJM)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-A7CVBG9F, ANT-2026-ACU2Y9IW, ANT-2026-BE0MAWCS, ANT-2026-CO7O4NJM, ANT-2026-DNFF7PR8, ANT-2026-E4B7QE7O, ANT-2026-F5RFXA4C, ANT-2026-H8UH6IUL, ANT-2026-HVAFMN6J, ANT-2026-HY6D6688, ANT-2026-NFFOLM4Z, ANT-2026-XLJAFCUF, ANT-2026-Y8FY9KTJ.</description>
+      <guid isPermaLink="false">GHSA-2g8f-c4c7-2w87</guid>
+      <category>MEDIUM</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:43 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Cross-project and secret disclosure</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-2x97-xcc3-q4gj</link>
+      <description>CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N) · CWE-200, CWE-532
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Several API paths returned or exposed data to clients that aren't allowed to see it.
+
+### Impact
+Depending on the issue, a restricted or unprivileged client can:
+- obtain private images of other projects, or have another project use a substituted image;
+- read instance files with only view access;
+- obtain image registry credentials, storage driver API keys (TrueNAS), S3 keys and access tokens through responses, error messages, events and logs;
+- read other projects' network zone records, instance names, logs and backups;
+- see exec environment variables and `user.*` keys they aren't entitled to;
+- see the names of resources they can't view through `used_by` fields.
+
+On Ceph object pools, a bucket could take over an existing radosgw user and bucket transfers didn't verify TLS certificates.
+
+### Workarounds
+None.
+
+### Covered issues
+- `cmd/incusd/api_vsock.go`: Guest API leaks stopped VM's config to imported VM sharing its vsock ID (ANT-2026-OAP9HZ86)
+- `cmd/incusd/backup.go`: Backup expiry on clusters orphans files that leak to a recreated project (ANT-2026-1WIQAQ98)
+- `cmd/incusd/daemon.go`: Logging events leak access_token and image secrets from request URLs (ANT-2026-U5G2GZX6)
+- `cmd/incusd/daemon_images.go`: Image pull lets a restricted client poison other projects' image records (ANT-2026-BVTH86WL)
+- `cmd/incusd/daemon_images.go`: Partial fingerprint from image server leaks other projects' private images (ANT-2026-DD9WKUVD)
+- `cmd/incusd/images.go`: Ambiguous partial fingerprints let untrusted clients detect private images (ANT-2026-THWP3NO3)
+- `cmd/incusd/images.go`: Instance publish and copy leak files to users with only can_view (ANT-2026-17A1ST4A)
+- `cmd/incusd/instance_exec.go`: Exec environment leaks to operation and event viewers without instance access (ANT-2026-8ZXS0M7Y)
+- `cmd/incusd/storage_volumes.go`: Cross-member custom volume copy leaks operation events to all projects (ANT-2026-0S6I9E7N)
+- `internal/netutils/network_linux_cgo.go`: Container state leaks other projects' veth names via guest-chosen ifindex (ANT-2026-6WS6GU2X)
+- `internal/server/db/images.go`: Cached image lookup ignores project: cross-project image substitution (ANT-2026-HCJQDCG3)
+- `internal/server/db/images.go`: Image update_source leaks registry credentials to untrusted clients (ANT-2026-26QL7RS4)
+- `internal/server/device/tpm.go`: TPM device path leaks the mode of any host file to restricted projects (ANT-2026-1D215V7U)
+- `internal/server/dns/server.go`: TSIG key name collision allows AXFR of another project's network zone (ANT-2026-YVCGVB1O)
+- `internal/server/instance/drivers/driver_lxc.go`: Instance rename exposes a deleted instance's logs and wipes its own (ANT-2026-0DSYFMW9)
+- `internal/server/instance/drivers/driver_lxc.go`: OCI /etc symlink lets restricted projects probe host file existence (ANT-2026-B70HLVHC)
+- `internal/server/instance/drivers/driver_qemu.go`: VM agent events ignore security.guestapi, leaking user.* values (ANT-2026-JXLBW1N0)
+- `internal/server/network/acl/driver_common.go`: Network ACL used_by and update errors leak instance names across projects (ANT-2026-248PIZ4A)
+- `internal/server/network/zone/zone.go`: Instance can add wildcard record to network zone via nameless DHCP lease (ANT-2026-R05SJ8FR)
+- `internal/server/storage/backend.go`: Bucket backup export leaks S3 secret keys to users without can_edit (ANT-2026-2MP4FAVL)
+- `internal/server/storage/backend.go`: Cross-project DoS: ensureImage applies another project's volume.size_hint (ANT-2026-656GFLVR)
+- `internal/server/storage/backend.go`: Forkfile serves renamed volume under old name, bypassing per-volume permissions (ANT-2026-DB592GNY)
+- `internal/server/storage/backend.go`: Instance create and rebuild leak private images (no can_view check) (ANT-2026-YQR5IKCX)
+- `internal/server/storage/backend.go`: Offline NBD: same-named volumes share a socket, bypassing per-volume auth (ANT-2026-WTPTJJSG)
+- `internal/server/storage/drivers/driver_cephobject_buckets.go`: cephobject: buckets take over same-named radosgw users, incl. incus-admin (ANT-2026-HECLRFKO)
+- `internal/server/storage/drivers/driver_truenas_utils.go`: TrueNAS driver leaks API key to restricted clients in error messages (ANT-2026-ICH66FC6)
+- `internal/server/storage/s3/transfer_manager.go`: Bucket export and import skip TLS verification on cephobject pools (ANT-2026-SQG9Z9CZ)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-0DSYFMW9, ANT-2026-0S6I9E7N, ANT-2026-17A1ST4A, ANT-2026-1D215V7U, ANT-2026-1WIQAQ98, ANT-2026-248PIZ4A, ANT-2026-26QL7RS4, ANT-2026-2MP4FAVL, ANT-2026-656GFLVR, ANT-2026-6WS6GU2X, ANT-2026-8ZXS0M7Y, ANT-2026-B70HLVHC, ANT-2026-BVTH86WL, ANT-2026-DB592GNY, ANT-2026-DD9WKUVD, ANT-2026-HCJQDCG3, ANT-2026-HECLRFKO, ANT-2026-ICH66FC6, ANT-2026-JXLBW1N0, ANT-2026-OAP9HZ86, ANT-2026-R05SJ8FR, ANT-2026-SQG9Z9CZ, ANT-2026-THWP3NO3, ANT-2026-U5G2GZX6, ANT-2026-WTPTJJSG, ANT-2026-YQR5IKCX, ANT-2026-YVCGVB1O.</description>
+      <guid isPermaLink="false">GHSA-2x97-xcc3-q4gj</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:42 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] lxc/incus — Sessions and operations surviving access revocation</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-67fq-gfhh-28qj</link>
+      <description>CVSS 4.2 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N) · CWE-613
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Since 7.7, removing or narrowing a client's access closes its ongoing sessions and operations. A few kinds of sessions and operations weren't covered.
+
+### Impact
+A client whose access was revoked can keep a console or exec session open, or have a backup or migration that it started run to completion.
+
+### Workarounds
+Restart the affected instances or the daemon after revoking access.
+
+### Covered issues
+- `cmd/incusd/instance_console.go`: VGA console teardown race: SPICE channels survive access revocation (ANT-2026-S2MMEN6V)
+- `cmd/incusd/instance_exec.go`: Exec cancel race at startup lets a session survive access revocation (ANT-2026-B99VJ5DA)
+- `cmd/incusd/operations.go`: Custom volume migrations not cancelled when requestor loses access (ANT-2026-NHG8M0WS)
+- `cmd/incusd/storage_volumes_backup.go`: Uncancellable backups and push migrations outlive access revocation (ANT-2026-G6FFT55G)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-B99VJ5DA, ANT-2026-G6FFT55G, ANT-2026-NHG8M0WS, ANT-2026-S2MMEN6V.</description>
+      <guid isPermaLink="false">GHSA-67fq-gfhh-28qj</guid>
+      <category>MEDIUM</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:41 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Daemon crash by restricted clients</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-mqfx-vhgr-84q3</link>
+      <description>CVSS 7.7 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:H) · CWE-248, CWE-476
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Several requests and instance configurations caused the Incus daemon to panic.
+
+### Impact
+A user with access to a restricted project can crash the daemon, in some cases on every start until the offending configuration is removed from the database. Running instances keep running but can't be managed.
+
+### Workarounds
+None.
+
+### Covered issues
+- `cmd/incusd/images.go`: Data race on image token properties lets restricted clients crash incusd (ANT-2026-HJZLQ6S7)
+- `cmd/incusd/images.go`: imagesPost panics on missing source, leaving the request body on disk (ANT-2026-HZQBJGO3)
+- `cmd/incusd/networks.go`: Path traversal in doNetworkGet lets restricted clients crash incusd (ANT-2026-1S2OTYJX)
+- `internal/server/device/disk.go`: Nil pool when removing invalid disk lets restricted client crash incusd (ANT-2026-80TY4M8U)
+- `internal/server/device/disk_initial_copy.go`: xattr size race in initial.copy lets restricted clients crash incusd (ANT-2026-7ZJJFRVT)
+- `internal/server/firewall/drivers/drivers_util.go`: Panic in getOptimisedDNATRanges via NAT proxy device crash-loops incusd (ANT-2026-DPQ0M34Z)
+- `internal/server/instance/drivers/driver_lxc.go`: Restricted user can crash-loop incusd via OCI container disk without path (ANT-2026-36OOPSUT)
+- `internal/server/instance/drivers/driver_qemu.go`: Restricted client crashes incusd: divide by zero on VM limits.cpu 3-1 (ANT-2026-DZ36IKA2)
+- `internal/server/storage/backend.go`: Null snapshot in custom volume migration lets restricted users crash incusd (ANT-2026-21DFQLYR)
+- `internal/server/storage/drivers/driver_btrfs_volumes.go`: Restricted client can crash incusd via null btrfs migration header (ANT-2026-QQ8EOQBR)
+- `internal/server/storage/drivers/volume.go`: Restricted client can crash incusd: Volume.FileSFTPConn sends on closed channel (ANT-2026-H0M213YQ)
+- `shared/scriptlet/utils.go`: Restricted users can crash incusd: validation runs raw.qemu.scriptlet (ANT-2026-7TNVS61Y)
+- `shared/validate/validate.go`: Unbounded limits.cpu topology lets restricted users crash-loop incusd (ANT-2026-BL89HEVS)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-1S2OTYJX, ANT-2026-21DFQLYR, ANT-2026-36OOPSUT, ANT-2026-7TNVS61Y, ANT-2026-7ZJJFRVT, ANT-2026-80TY4M8U, ANT-2026-BL89HEVS, ANT-2026-DPQ0M34Z, ANT-2026-DZ36IKA2, ANT-2026-H0M213YQ, ANT-2026-HJZLQ6S7, ANT-2026-HZQBJGO3, ANT-2026-QQ8EOQBR.</description>
+      <guid isPermaLink="false">GHSA-mqfx-vhgr-84q3</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:40 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] lxc/incus — Privilege escalation inside the guest</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-wwq2-ffxf-865j</link>
+      <description>CVSS 6.7 (CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:U/C:H/I:H/A:H) · CWE-59, CWE-269
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Operations that Incus performs inside an instance at the request of an administrator (file transfers, templates, share mounts, disk hotplug, backups) followed symbolic links or briefly exposed files in ways an unprivileged user inside the instance could exploit.
+
+### Impact
+A non-root user inside an instance can gain root inside that instance, or read root owned files, when an administrator performs such an operation on a path the user controls. The host isn't affected.
+
+### Workarounds
+Avoid file operations on paths writable by untrusted users inside the instance.
+
+### Covered issues
+- `cmd/incus-agent/os_linux.go`: incus-agent share mounts follow symlinks; non-root user gets root in VM (ANT-2026-OP5DO1LG)
+- `cmd/incus-agent/templates.go`: incus-agent: Create-then-chmod race exposes mode 600 templated files (ANT-2026-IBINQHVA)
+- `cmd/incus-agent/templates.go`: incus-agent: templates follow symlinks, guest user can get root in the VM (ANT-2026-SKJOVZTI)
+- `cmd/incusd/instance_file.go`: File API chowns dangling symlink targets, leading to root in the guest (ANT-2026-H5R12DUN)
+- `cmd/incusd/main_forkmount.go`: Disk hotplug follows symlinks, giving non-root users root in the container (ANT-2026-DCQSOXEX)
+- `internal/instancewriter/instance_tar_writer.go`: Backups unshift file caps but not owners, giving a guest user container root (ANT-2026-0EIZ8LLD)
+- `internal/instancewriter/instance_tar_writer.go`: Publish can hardlink root-owned files to user files across btrfs subvolumes (ANT-2026-2BTJ0HMD)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-0EIZ8LLD, ANT-2026-2BTJ0HMD, ANT-2026-DCQSOXEX, ANT-2026-H5R12DUN, ANT-2026-IBINQHVA, ANT-2026-OP5DO1LG, ANT-2026-SKJOVZTI.</description>
+      <guid isPermaLink="false">GHSA-wwq2-ffxf-865j</guid>
+      <category>MEDIUM</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:40 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Unauthenticated denial of service</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-9gwr-j6qf-2wc8</link>
+      <description>CVSS 7.5 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:H) · CWE-400, CWE-770
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Some processing of client certificates, tokens and OIDC callbacks happens before the client is authenticated and wasn't bounded.
+
+### Impact
+A client with network access to the API, and no credentials, can use excessive CPU, memory or disk space on the server. Some variants need PKI mode or OIDC to be configured; one needs a restricted client to have added a crafted certificate first.
+
+### Workarounds
+Restrict network access to the API.
+
+### Covered issues
+- `cmd/incusd/certificates.go`: Restricted client can store huge RSA key, enabling pre-auth CPU DoS via JWT (ANT-2026-3RZF5CQO)
+- `cmd/incusd/daemon.go`: Unauthenticated CPU DoS in PKI mode: trust store re-verified per request (ANT-2026-KWPUCGD7)
+- `internal/server/auth/oidc/oidc.go`: OIDC callback leaks multipart temp files, allowing unauthenticated DoS (ANT-2026-E8P0SLQD)
+- `internal/server/util/http.go`: Unauthenticated CPU DoS in CheckTrustStateIssuer via padded client cert chain (ANT-2026-UBLF5O0W)
+- `internal/server/util/http.go`: Unauthenticated memory exhaustion in VerifyJwtToken via deeply nested JSON (ANT-2026-XV4NS8AU)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-3RZF5CQO, ANT-2026-E8P0SLQD, ANT-2026-KWPUCGD7, ANT-2026-UBLF5O0W, ANT-2026-XV4NS8AU.</description>
+      <guid isPermaLink="false">GHSA-9gwr-j6qf-2wc8</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:39 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Resource exhaustion and cross-project denial of service</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-xx56-r5vq-5cx4</link>
+      <description>CVSS 7.7 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:H) · CWE-400, CWE-770
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+A large number of code paths processed client, image, guest or remote server supplied data without bounds, with poor scaling, or while holding locks shared by all projects.
+
+### Impact
+A user with access to a restricted project, and in some cases an instance, a malicious image server or a local `incus-user` user, can exhaust memory, CPU or disk on the host, stall the cluster database, hang the daemon at startup, or block operations of other projects (instance starts, network and ACL changes, DNS zone transfers, S3 uploads). A few issues let one project delete or break resources still in use by another.
+
+### Workarounds
+None.
+
+### Covered issues
+- `client/simplestreams_images.go`: Simplestreams HTTPS fallback lets truncated images bypass fingerprint check (ANT-2026-JID1337U)
+- `client/simplestreams_images.go`: Simplestreams plain HTTP download has no size limit, MITM can fill disk (ANT-2026-SUUUY5OR)
+- `cmd/incus-user/proxy.go`: incus-user: No connection limit lets one user OOM the daemons (ANT-2026-DK77BLXC)
+- `cmd/incus-user/proxy.go`: incus-user: setup lock lets a subuid burst hang all users for minutes (ANT-2026-OPXLHT7V)
+- `cmd/incus-user/server.go`: incus-user deadlocks connecting to itself when unix.socket is missing (ANT-2026-EH680FEL)
+- `cmd/incus-user/server.go`: incus-user overwrites default profile eth0 on first user connection (ANT-2026-54GQC74D)
+- `cmd/incusd/api_cluster_evacuation.go`: Restricted project can keep cluster member evacuated via instance backup (ANT-2026-8CCNA1OY)
+- `cmd/incusd/api_vsock.go`: VM guests can DoS incusd via pre-auth DB lookups in the vsock API (ANT-2026-GYEXUM15)
+- `cmd/incusd/events.go`: Cross-project DoS via duplicate event types in the events API (ANT-2026-3HUTAK3W)
+- `cmd/incusd/images.go`: Restricted clients can OOM the host with many unread xz -9 backup exports (ANT-2026-J3WNKADU)
+- `cmd/incusd/images.go`: Unbounded alias list in imagesPost lets restricted users stall the cluster DB (ANT-2026-FYHNX53E)
+- `cmd/incusd/instance.go`: Unbounded OCI config.json read lets an image OOM incusd on every restart (ANT-2026-EAFTXZJV)
+- `cmd/incusd/instance_console.go`: Unread VGA console screenshots let restricted clients fill host disk (ANT-2026-AD02CZ55)
+- `cmd/incusd/instance_logs.go`: Unbounded exec-output listing lets restricted project users OOM incusd (ANT-2026-896D8GRQ)
+- `cmd/incusd/instance_metadata.go`: YAML aliases in backups and images let restricted clients OOM incusd (ANT-2026-C0581MVC)
+- `cmd/incusd/instances_post.go`: Unbounded profile list on instance create lets restricted users stall the DB (ANT-2026-JDA5ENJI)
+- `cmd/incusd/storage_volumes_snapshot.go`: Volume snapshots.pattern used as format string lets restricted user OOM incusd (ANT-2026-SQ1Z7WVG)
+- `cmd/incusd/storage_volumes_utils.go`: Volume list loads all instances and profiles per volume, cross-project DoS (ANT-2026-C498C5H2)
+- `internal/filter/value.go`: Quadratic config key matching in API filters: DoS by restricted clients (ANT-2026-0V2FXLRY)
+- `internal/linux/filesystem.go`: GetAllXattr has no size limit: publish and backup can OOM incusd (ANT-2026-6IO1ER1A)
+- `internal/server/auth/driver_common.go`: Restricted client DoS: used_by permission checks reparse 1 MB query string (ANT-2026-N86HNLJY)
+- `internal/server/auth/driver_scriptlet.go`: Scriptlet authorizer re-marshals request per object; tenant can stall the DB (ANT-2026-N24P9IOQ)
+- `internal/server/backup/backup_config_utils.go`: Backup import: empty list entries exhaust memory on backup.yaml rewrite (ANT-2026-DC587HI3)
+- `internal/server/backup/backup_info.go`: Backup import OOM: multiple index.yaml files bypass the 1 MiB limit (ANT-2026-G3MOY1D2)
+- `internal/server/db/cluster/instances.mapper.go`: Restricted client can DoS the DB with a million instance config keys (ANT-2026-QI3NJQJ9)
+- `internal/server/device/disk.go`: Sparse file copy under agent drive lock blocks VM starts across projects (ANT-2026-DQRPL08D)
+- `internal/server/device/disk_initial_copy.go`: Failed initial.copy deletes files other instances wrote during the copy (ANT-2026-3WBTTKDO)
+- `internal/server/device/disk_initial_copy.go`: Unbounded readdir in initial.copy lets restricted projects OOM incusd (ANT-2026-42E861B5)
+- `internal/server/device/disk_initial_copy.go`: initial.copy: deep directory tree lets a restricted user OOM incusd (ANT-2026-1I3P2838)
+- `internal/server/device/nic.go`: Cubic-time NIC name check lets restricted projects exhaust incusd CPU (ANT-2026-JY5P2BPS)
+- `internal/server/device/nic_bridged.go`: Guest DHCPv6 lease line over 64 KiB breaks NIC removal across projects (ANT-2026-WUK5XVD3)
+- `internal/server/device/nic_ovn.go`: Double lock in vDPA OVN NIC stop hangs all SR-IOV NIC starts and stops (ANT-2026-HOQPHV9O)
+- `internal/server/device/nic_routed.go`: Unbounded routed NIC address list lets a restricted client DoS incusd (ANT-2026-TXP892NZ)
+- `internal/server/device/tpm.go`: Image with many TPM endorsement keys lets restricted users OOM incusd (ANT-2026-IG7JVA4K)
+- `internal/server/device/tpm.go`: Restricted project can fill host tmpfs with TPM state from a VM image (ANT-2026-5RT1F2OF)
+- `internal/server/dns/handler.go`: Non-reading TCP client stalls DNS server and network zone changes (ANT-2026-LWR4U3LC)
+- `internal/server/dns/handler.go`: Restricted project can break shared zone AXFR by growing it past 64 KiB (ANT-2026-WGYD3RLS)
+- `internal/server/dnsmasq/dnsmasq.go`: Invalid MAC in guest DHCP lease blocks filtered NIC start across projects (ANT-2026-QN4YXIBP)
+- `internal/server/events/common.go`: Event queue has no byte limit; slow restricted client can OOM incusd (ANT-2026-3FSHQ929)
+- `internal/server/firewall/drivers/drivers_nftables.go`: Quartic CPU time generating nftables rules for ACLs with address sets (ANT-2026-11F2JOH5)
+- `internal/server/instance/drivers/driver_common.go`: Snapshot delete removes warnings of the same-ID instance in any project (ANT-2026-4GI2A2LG)
+- `internal/server/instance/drivers/driver_lxc.go`: Container root can hang incusd startup with a FIFO at /proc (ANT-2026-5SSV69GF)
+- `internal/server/instance/drivers/driver_lxc.go`: Guest can hold the ID map lock, blocking all container creation (ANT-2026-1HSSDVCQ)
+- `internal/server/instance/drivers/driver_lxc.go`: Quadratic instance config diff lets restricted clients burn incusd CPU (ANT-2026-J563E2TV)
+- `internal/server/instance/drivers/driver_lxc.go`: Restricted project user can hang incusd startup via a FIFO at OCI /run (ANT-2026-JZ2WZEAH)
+- `internal/server/instance/drivers/driver_qemu.go`: Cross-project NBD DoS: releaseNBDSession calls QMP under global lock (ANT-2026-O93LBMRQ)
+- `internal/server/instance/drivers/driver_qemu.go`: Huge RSA agent-client.key in VM image burns incusd CPU per state read (ANT-2026-W7ONXFBS)
+- `internal/server/instance/drivers/driver_qemu.go`: Read-only NBD client cancels live migration block jobs, VM loses writes (ANT-2026-Y0MW2TKE)
+- `internal/server/instance/drivers/driver_qemu.go`: Unbounded NBD reuse connections let restricted users exhaust host memory (ANT-2026-8QU1JRJC)
+- `internal/server/instance/drivers/driver_qemu.go`: Unbounded cmdline reads let containers OOM incusd (guest API, VM start) (ANT-2026-X5PE0LJB)
+- `internal/server/instance/drivers/load.go`: Quadratic device name check in validDevices lets restricted users exhaust CPU (ANT-2026-HI44FV3J)
+- `internal/server/instance/drivers/qmp/monitor.go`: qmp.Connect waits on hung QEMU under global lock: cross-project DoS (ANT-2026-NJIRXE0O)
+- `internal/server/instance/drivers/qmp/qmp.go`: Oversized QMP reply lets a volume editor power off another project's VM (ANT-2026-6ZK339J4)
+- `internal/server/mirror/mirror.go`: mirror.Start syncs TPM files under global lock: cross-project DoS (ANT-2026-IT0VZ6AW)
+- `internal/server/network/acl/acl_bridge.go`: Container can block updates to a shared network ACL by deleting its eth0 (ANT-2026-H0FXPE7E)
+- `internal/server/network/acl/acl_load.go`: Quadratic UsedBy in network ACL list lets restricted client DoS incusd (ANT-2026-IEAVT8OV)
+- `internal/server/network/acl/driver_common.go`: Restricted user can DoS incusd via address set lookup per ACL rule subject (ANT-2026-RVVLMJ4G)
+- `internal/server/network/address-set/address_set_ovn.go`: Restricted project can delete in-use OVN address sets by removing a NIC ACL (ANT-2026-2O4GPMEF)
+- `internal/server/network/address-set/driver_common.go`: Quadratic address set overlap check lets restricted clients DoS incusd (ANT-2026-C5LLKZFE)
+- `internal/server/network/driver_ovn.go`: OVN parent loop via racing updates lets a restricted project DoS incusd (ANT-2026-V7YTJVJ8)
+- `internal/server/network/driver_ovn.go`: Restricted users can OOM incusd via unbounded OVN load balancer targets (ANT-2026-GBPTYM25)
+- `internal/server/network/zone/zone.go`: Restricted user can delete in-use network zone, breaking default bridge (ANT-2026-VYB7XF1X)
+- `internal/server/response/response.go`: ForwardedResponse leaks connections and open files on client disconnect (ANT-2026-SGVY8YTN)
+- `internal/server/storage/backend.go`: Snapshot lock names omit the project, allowing cross-project DoS (ANT-2026-J99YLICC)
+- `internal/server/storage/s3/local/list.go`: S3 continuation token mangled by XML, bucket backups loop and fill host disk (ANT-2026-76ATF0X9)
+- `internal/server/storage/s3/local/list.go`: S3 listings with no size limit or write deadline let tenants OOM incusd (ANT-2026-RTOZO9FJ)
+- `internal/server/storage/s3/local/multipart.go`: S3 objectWriteMu held while sending response: cross-project upload DoS (ANT-2026-XOT6LG1V)
+- `internal/server/storage/s3/local/object.go`: Trailing slash bypasses S3 .meta check, restricted users can OOM incusd (ANT-2026-UM9T7EKM)
+- `shared/archive/archive.go`: Imports by restricted clients leak AppArmor profiles if lz4 is missing (ANT-2026-KN22NEZI)
+- `shared/idmap/set_linux.go`: ShiftPath is quadratic in hard links: CPU DoS from restricted projects (ANT-2026-BR3RAPI1)
+- `shared/idmap/shift_linux.go`: Memory leak in shiftACLType lets restricted clients OOM incusd (ANT-2026-1G82L87H)
+- `shared/simplestreams/products.go`: Quadratic blowup in simplestreams ToAPI lets restricted clients OOM incusd (ANT-2026-XLK8L5XQ)
+- `shared/simplestreams/simplestreams.go`: Quadratic alias dedup in simplestreams allows CPU DoS by restricted users (ANT-2026-YE5CYRD7)
+
+### Credit
+Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-0V2FXLRY, ANT-2026-11F2JOH5, ANT-2026-1G82L87H, ANT-2026-1HSSDVCQ, ANT-2026-1I3P2838, ANT-2026-2O4GPMEF, ANT-2026-3FSHQ929, ANT-2026-3HUTAK3W, ANT-2026-3WBTTKDO, ANT-2026-42E861B5, ANT-2026-4GI2A2LG, ANT-2026-54GQC74D, ANT-2026-5RT1F2OF, ANT-2026-5SSV69GF, ANT-2026-6IO1ER1A, ANT-2026-6ZK339J4, ANT-2026-76ATF0X9, ANT-2026-896D8GRQ, ANT-2026-8CCNA1OY, ANT-2026-8QU1JRJC, ANT-2026-AD02CZ55, ANT-2026-BR3RAPI1, ANT-2026-C0581MVC, ANT-2026-C498C5H2, ANT-2026-C5LLKZFE, ANT-2026-DC587HI3, ANT-2026-DK77BLXC, ANT-2026-DQRPL08D, ANT-2026-EAFTXZJV, ANT-2026-EH680FEL, ANT-2026-FYHNX53E, ANT-2026-G3MOY1D2, ANT-2026-GBPTYM25, ANT-2026-GYEXUM15, ANT-2026-H0FXPE7E, ANT-2026-HI44FV3J, ANT-2026-HOQPHV9O, ANT-2026-IEAVT8OV, ANT-2026-IG7JVA4K, ANT-2026-IT0VZ6AW, ANT-2026-J3WNKADU, ANT-2026-J563E2TV, ANT-2026-J99YLICC, ANT-2026-JDA5ENJI, ANT-2026-JID1337U, ANT-2026-JY5P2BPS, ANT-2026-JZ2WZEAH, ANT-2026-KN22NEZI, ANT-2026-LWR4U3LC, ANT-2026-N24P9IOQ, ANT-2026-N86HNLJY, ANT-2026-NJIRXE0O, ANT-2026-O93LBMRQ, ANT-2026-OPXLHT7V, ANT-2026-QI3NJQJ9, ANT-2026-QN4YXIBP, ANT-2026-RTOZO9FJ, ANT-2026-RVVLMJ4G, ANT-2026-SGVY8YTN, ANT-2026-SQ1Z7WVG, ANT-2026-SUUUY5OR, ANT-2026-TXP892NZ, ANT-2026-UM9T7EKM, ANT-2026-V7YTJVJ8, ANT-2026-VYB7XF1X, ANT-2026-W7ONXFBS, ANT-2026-WGYD3RLS, ANT-2026-WUK5XVD3, ANT-2026-X5PE0LJB, ANT-2026-XLK8L5XQ, ANT-2026-XOT6LG1V, ANT-2026-Y0MW2TKE, ANT-2026-YE5CYRD7.</description>
+      <guid isPermaLink="false">GHSA-xx56-r5vq-5cx4</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:38 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Cross-site request forgery through a browser's client certificate</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-fwpx-m3q8-w5hg</link>
+      <description>CVSS 8.3 (CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:C/C:H/I:H/A:H) · CWE-352
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+The Incus API relies on the `Sec-Fetch-Site` request header to reject requests that a web browser makes on behalf of another website. Only some values of that header are rejected, and at least one browser can be made to send a cross-site request carrying a value that Incus accepts.
+
+### Impact
+When an administrator uses a web browser holding a TLS client certificate trusted by Incus (as used for the web UI), a malicious web page opened in that same browser can send API requests to the Incus server which are processed with the administrator's access.
+
+This was demonstrated with Firefox, where a single click on the attacker's page was enough to create and start an instance running a command as root on the host, and to add the attacker's own certificate to the trust store.
+
+The attack requires that:
+- the Incus HTTPS listener is enabled and its address is known to the attacker;
+- the victim's browser holds a client certificate trusted by Incus and presents it without prompting;
+- the victim opens and interacts with a page controlled by the attacker.
+
+### Workarounds
+Use a dedicated browser or browser profile to access the Incus web UI, or configure the browser to always ask before presenting a client certificate.
+
+### Credit
+Reported by ozgun kultekin, wakefield (wakefield.co).
+</description>
+      <guid isPermaLink="false">GHSA-fwpx-m3q8-w5hg</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:37 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Path traversal through custom volume snapshot names on dir storage pools</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-fvh3-qwvv-2wm6</link>
+      <description>CVSS 8.8 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H) · CWE-22
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Custom storage volume snapshot names were not fully validated on two code paths: when restoring a custom volume from a snapshot, and when scheduled snapshots are created from `snapshots.pattern`. A snapshot name of `..` was accepted by both.
+
+On `dir` storage pools, such a name resolves to the directory holding the custom volume snapshots of every project on the pool.
+
+### Impact
+A user allowed to edit a custom filesystem volume in their own project, on a `dir` storage pool, can:
+- copy the custom volume snapshots of all other projects on that pool into their own volume and read them, by restoring from `..`;
+- delete the custom volume snapshots of all other projects on that pool, by setting `snapshots.pattern` to `..` along with a snapshot schedule.
+
+This bypasses project isolation, including restricted projects and fine-grained authorization.
+
+### Workarounds
+None.
+
+### Credit
+Both issues were reported by vulness (the scheduled snapshot issue originally as GHSA-xmhq-c5mf-c88m).
+</description>
+      <guid isPermaLink="false">GHSA-fvh3-qwvv-2wm6</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:36 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] lxc/incus — Intercepted mount.fuse helper runs in the host's network, IPC, UTS and cgroup namespaces</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-9m59-v4c5-g8vx</link>
+      <description>CVSS 5.3 (CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:C/C:L/I:L/A:L) · CWE-653
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+With `security.syscalls.intercept.mount` and `security.syscalls.intercept.mount.fuse` set on a container, an intercepted `mount()` has Incus run the container's `mount.fuse` helper on behalf of the caller. That helper was moved into the caller's user, PID and mount namespaces and given the caller's credentials, but otherwise kept the daemon's environment: its network, IPC, UTS and cgroup namespaces, its cgroup, its resource limits and its lack of AppArmor confinement.
+
+As `mount.fuse` is looked up inside the container, root in the container controls what gets run.
+
+### Impact
+Root in an unprivileged container that has both options set can run an unprivileged program in the host's network namespace. This allows connecting to services bound to the host's loopback address and to anything reachable from the host, bypassing the container's network interface and any filtering applied to it (ACLs, `security.*_filtering`).
+
+That program is also outside of the container's `limits.memory`, `limits.cpu` and `limits.processes`, and isn't subject to `raw.apparmor`.
+
+Virtual machines and containers without both options aren't affected. Both options are off by default and can't be set in restricted projects unless `restricted.containers.interception` was changed from its default.
+
+### Workarounds
+Unset `security.syscalls.intercept.mount.fuse` on containers whose root user isn't trusted.
+
+### Credit
+Reported by fivetime.
+</description>
+      <guid isPermaLink="false">GHSA-9m59-v4c5-g8vx</guid>
+      <category>MEDIUM</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:36 +0000</pubDate>
+    </item>
+    <item>
+      <title>[LOW] lxc/incus — Empty-resource operations bypass operation-level authorization (cross-project operation read/wait/cancel)</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-jwrv-m32g-6wv8</link>
+      <description>CVSS 3.3 (CVSS:3.1/AV:N/AC:H/PR:H/UI:N/S:U/C:L/I:N/A:L) · CWE-862, CWE-863
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+Operations that aren't tied to a specific resource, such as image downloads and refreshes or the background image and snapshot tasks, were not subject to the per-project access check when accessed directly by their UUID.
+
+### Impact
+An authenticated client that knows the UUID of such an operation can view it, wait on it and, when the operation supports it, cancel it, regardless of the project it belongs to.
+
+Operation UUIDs are random and are only exposed through the operation list and event stream, both of which are filtered by project. An attacker therefore needs existing access to the target project, or another source for the UUID, making this very hard to exploit in practice.
+
+### Workarounds
+None.
+
+### Credit
+Reported by stilwel.
+</description>
+      <guid isPermaLink="false">GHSA-jwrv-m32g-6wv8</guid>
+      <category>LOW</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:35 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Custom storage volume deletion through a failed push mode migration</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-v565-cxcr-frh4</link>
+      <description>CVSS 8.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H) · CWE-459, CWE-863
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &gt;= v7.7.0, &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+When receiving an instance through a push mode migration, the list of dependent storage volumes is provided by the source. On a failed migration, the target deleted all volumes on that list rather than only those it had created for the migration. A source could also have the creation of those volumes, and its checks, skipped altogether.
+
+### Impact
+A user allowed to create an instance through a push mode migration, which is possible by default in restricted projects, can delete existing custom storage volumes, along with their snapshots, by listing them as dependent volumes and then aborting the migration.
+
+The volumes are those of the project the instance is created in, on any storage pool. This allows deleting volumes that the user has no access to under fine-grained authorization and, for projects using the `default` project's storage volumes (`features.storage.volumes=false`), deleting the volumes of the `default` project. Volumes in use by instances aren't protected.
+
+### Workarounds
+None.
+
+### Credit
+Reported by the Vulness Security Team.
+</description>
+      <guid isPermaLink="false">GHSA-v565-cxcr-frh4</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:34 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] lxc/incus — Custom storage volume access and deletion through instance backup import</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-q3xj-2226-c9wr</link>
+      <description>CVSS 7.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:H) · CWE-862
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+When creating an instance from a backup, the devices and profiles of the imported instance come from the uploaded backup and from the request's device overrides. Those weren't subject to the access checks applied to other ways of creating or updating an instance, allowing existing custom storage volumes to be attached without the caller having access to them.
+
+Separately, when such an import was rejected by a late project restriction check, the cleanup of the partially imported instance also deleted the custom volumes that it referenced as dependent disks, even though those weren't created by the import.
+
+### Impact
+A user allowed to create instances in a project can import an instance with a custom volume attached that they have no access to, then read and modify its content through the instance. If the volume is attached as a dependent disk, deleting the instance also deletes the volume. This affects deployments using fine-grained authorization, where a user may create instances without having access to all of the project's volumes.
+
+### Workarounds
+None.
+
+### Credit
+Reported by the Vulness Security Team.
+</description>
+      <guid isPermaLink="false">GHSA-q3xj-2226-c9wr</guid>
+      <category>HIGH</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:33 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] lxc/incus — Address conflict check bypass through NIC VLAN properties</title>
+      <link>https://github.com/lxc/incus/security/advisories/GHSA-x2cc-vq3q-2h3f</link>
+      <description>CVSS 6.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:L) · CWE-863
+
+Affected:
+- go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.8.0 (patched: &gt;= v7.8.0)
+
+---
+
+### Summary
+When checking that a bridged NIC doesn't reuse the DNS name, MAC address or static IP address of another instance on the same bridge, Incus skipped NICs which it considered to be on a different VLAN. That comparison was done on the raw `vlan` property, so a NIC explicitly set to the bridge's default VLAN, or joining it through `vlan.tagged` or `vlan.ingress`, wasn't compared against the NICs using that VLAN implicitly.
+
+### Impact
+A user of a restricted project sharing a managed bridge with other projects can start an instance using the MAC address, static IP address or DNS name of a running instance from another project. This allows intercepting or disrupting the network traffic destined to that instance.
+
+### Workarounds
+Use `restricted.networks.access` to keep restricted projects from sharing a bridge with other projects.
+
+### Credit
+Reported by the Vulness Security Team.
+</description>
+      <guid isPermaLink="false">GHSA-x2cc-vq3q-2h3f</guid>
+      <category>MEDIUM</category>
+      <category>lxc/incus</category>
+      <pubDate>Fri, 18 Dec 2026 02:51:32 +0000</pubDate>
+    </item>
     <item>
       <title>[LOW] miniflux/v2 — API keys and Fever API keys were stored in plaintext in the database</title>
       <link>https://github.com/miniflux/v2/security/advisories/GHSA-w9fx-7x9h-925g</link>
