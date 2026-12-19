@@ -7,7 +7,7 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Fri, 18 Dec 2026 10:18:56 +0000</lastBuildDate>
+    <lastBuildDate>Sat, 19 Dec 2026 09:51:39 +0000</lastBuildDate>
     <item>
       <title>[HIGH] opencontainers/runc — tmpcopyup follows symlinks, letting a container sharing a volume read and write host files (CVE-2026-151720)</title>
       <link>https://github.com/opencontainers/runc/security/advisories/GHSA-xvf6-j2xc-68w3</link>
@@ -23419,81 +23419,6 @@ If you have any questions or run into issues reproducing this, please contact: j
       <category>MEDIUM</category>
       <category>miniflux/v2</category>
       <pubDate>Wed, 07 Jan 2026 03:33:09 +0000</pubDate>
-    </item>
-    <item>
-      <title>[MEDIUM] keycloak/keycloak — Deserialization of Untrusted Data in LDAP User Federation (CVE-2025-13467)</title>
-      <link>https://github.com/keycloak/keycloak/security/advisories/GHSA-4hx9-48xh-5mxr</link>
-      <description>CVE-2025-13467 · CVSS 5.5 (CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:C/C:L/I:L/A:N) · CWE-502
-
-Affected:
-- maven/org.keycloak/keycloak-ldap-federation &lt;26.2.11, &lt;26.4.6 (patched: 26.2.11, 26.4.6)
-
----
-
-A flaw was found in the Keycloak LDAP User Federation provider. This vulnerability allows an authenticated realm administrator to trigger deserialization of untrusted Java objects via a malicious LDAP server configuration.&#13;
-&#13;
-### Mitigation&#13;
-&#13;
-Disable LDAP referrals in all LDAP user providers in all of your realms if you cannot upgrade to the patched versions.</description>
-      <guid isPermaLink="false">GHSA-4hx9-48xh-5mxr</guid>
-      <category>MEDIUM</category>
-      <category>keycloak/keycloak</category>
-      <pubDate>Fri, 19 Dec 2025 07:35:18 +0000</pubDate>
-    </item>
-    <item>
-      <title>[CRITICAL] WeblateOrg/weblate — Git config file overwrite remote code execution (CVE-2025-68398)</title>
-      <link>https://github.com/WeblateOrg/weblate/security/advisories/GHSA-8vcg-cfxj-p5m3</link>
-      <description>CVE-2025-68398 · CVSS 9.1 (CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:C/C:H/I:H/A:H) · CWE-20, CWE-22, CWE-434
-
-Affected:
-- pip/Weblate &lt;5.15.1 (patched: 5.15.1)
-
----
-
-### Impact&#13;
-&#13;
-It was possible to overwrite Git configuration remotely and override some of its behavior.&#13;
-&#13;
-### Patches&#13;
-&#13;
-* https://github.com/WeblateOrg/weblate/pull/17330&#13;
-* https://github.com/WeblateOrg/weblate/pull/17345&#13;
-&#13;
-### References&#13;
-&#13;
-Thanks to Jason Marcello for responsible disclosure.&#13;
-</description>
-      <guid isPermaLink="false">GHSA-8vcg-cfxj-p5m3</guid>
-      <category>CRITICAL</category>
-      <category>WeblateOrg/weblate</category>
-      <pubDate>Thu, 18 Dec 2025 22:50:41 +0000</pubDate>
-    </item>
-    <item>
-      <title>[HIGH] WeblateOrg/weblate — Arbitrary file read via symbolic links (CVE-2025-68279)</title>
-      <link>https://github.com/WeblateOrg/weblate/security/advisories/GHSA-g925-f788-4jh7</link>
-      <description>CVE-2025-68279 · CVSS 7.7 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N) · CWE-22, CWE-59, CWE-200
-
-Affected:
-- pip/Weblate &lt;5.15.1 (patched: 5.15.1)
-
----
-
-### Impact&#13;
-It was possible to read arbitrary files from the server file system using crafted symbolic links in the repository.&#13;
-&#13;
-### Patches&#13;
-&#13;
-* https://github.com/WeblateOrg/weblate/pull/17331&#13;
-* https://github.com/WeblateOrg/weblate/pull/17356&#13;
-&#13;
-### References&#13;
-&#13;
-Thanks to Jason Marcello for responsible disclosure.&#13;
-</description>
-      <guid isPermaLink="false">GHSA-g925-f788-4jh7</guid>
-      <category>HIGH</category>
-      <category>WeblateOrg/weblate</category>
-      <pubDate>Thu, 18 Dec 2025 22:50:36 +0000</pubDate>
     </item>
   </channel>
 </rss>
