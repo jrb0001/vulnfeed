@@ -7,7 +7,50 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Sun, 20 Dec 2026 09:54:31 +0000</lastBuildDate>
+    <lastBuildDate>Mon, 21 Dec 2026 11:30:14 +0000</lastBuildDate>
+    <item>
+      <title>[MEDIUM] nextcloud/security-advisories — Second factor can be bypassed with a NUL byte in the login name over Basic auth (CVE-2026-155682)</title>
+      <link>https://github.com/nextcloud/security-advisories/security/advisories/GHSA-5q85-8q3r-99f7</link>
+      <description>CVE-2026-155682 · CVSS 6.8 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N) · CWE-289
+
+Affected:
+- nextcloud/Server &gt;= 33.0.0, &gt;= 34.0.0, &gt;= 35.0.0 (patched: 33.0.11, 34.0.6, 35.0.3)
+- nextcloud enterprise/Server &gt;= 23.0.0, &gt;= 24.0.0, &gt;= 25.0.0, &gt;= 26.0.0, &gt;= 27.0.0, &gt;= 28.0.0, &gt;= 29.0.0, &gt;= 30.0.0, &gt;= 31.0.0, &gt;= 32.0.0, &gt;= 33.0.0, &gt;= 34.0.0, &gt;= 35.0.0 (patched: 23.0.12.42, 24.0.12.41, 25.0.13.36, 26.0.13.33, 27.1.11.33, 28.0.14.24, 29.0.16.23, 30.0.17.16, 31.0.14.13, 32.0.15.5, 33.0.11, 34.0.6, 35.0.3)
+
+---
+
+### Impact&#13;
+&#13;
+Login names containing a NUL byte were not rejected. An attacker who knows a user's login name and password could log in over Basic authentication without the second factor by appending a NUL byte to the login name.&#13;
+&#13;
+&#13;
+### Patches&#13;
+&#13;
+It is recommended that the Nextcloud Server is upgraded to 33.0.11, 34.0.6 or 35.0.3&#13;
+It is recommended that the Nextcloud Enterprise Server is upgraded to 23.0.12.42, 24.0.12.41, 25.0.13.36, 26.0.13.33, 27.1.11.33, 28.0.14.24, 29.0.16.23, 30.0.17.16, 31.0.14.13, 32.0.15.5, 33.0.11, 34.0.6 or 35.0.3&#13;
+&#13;
+### Workarounds&#13;
+&#13;
+* No workaround available&#13;
+&#13;
+&#13;
+### References&#13;
+&#13;
+* [HackerOne](https://hackerone.com/reports/4139495)&#13;
+* [Pull request](https://github.com/nextcloud/server/pull/66193)&#13;
+&#13;
+### For more information&#13;
+&#13;
+If you have any questions or comments about this advisory:&#13;
+&#13;
+* Create a post in [nextcloud/security-advisories](https://github.com/nextcloud/security-advisories/discussions)&#13;
+* Customers: Open a support ticket at [portal.nextcloud.com](https://portal.nextcloud.com)&#13;
+</description>
+      <guid isPermaLink="false">GHSA-5q85-8q3r-99f7</guid>
+      <category>MEDIUM</category>
+      <category>nextcloud/security-advisories</category>
+      <pubDate>Sun, 20 Dec 2026 20:48:54 +0000</pubDate>
+    </item>
     <item>
       <title>[HIGH] opencontainers/runc — tmpcopyup follows symlinks, letting a container sharing a volume read and write host files (CVE-2026-151720)</title>
       <link>https://github.com/opencontainers/runc/security/advisories/GHSA-xvf6-j2xc-68w3</link>
