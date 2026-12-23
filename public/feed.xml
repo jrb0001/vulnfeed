@@ -7,7 +7,157 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Tue, 22 Dec 2026 10:59:01 +0000</lastBuildDate>
+    <lastBuildDate>Wed, 23 Dec 2026 11:09:44 +0000</lastBuildDate>
+    <item>
+      <title>[MEDIUM] containerd/containerd — containerd: excessive resource consumption when pulling an image with repetitive manifests (CVE-2026-156994)</title>
+      <link>https://github.com/containerd/containerd/security/advisories/GHSA-pg7v-24wh-2qrv</link>
+      <description>CVE-2026-156994 · CWE-400, CWE-770
+
+Affected:
+- go/github.com/containerd/containerd/v2 &gt;= 2.0.13, &lt; 2.0.15, &gt;= 2.3.6, &lt; 2.3.9, &gt;= 2.4.0, &lt; 2.4.4 (patched: 2.4.4, 2.3.9, 2.0.15)
+
+---
+
+### Impact&#13;
+&#13;
+containerd does not enforce concurrency limits when unpacking images containing multiple manifests that share a configuration. Pulling an untrusted image with repetitive manifests can cause containerd to spawn an unbounded number of goroutines and consume excessive host memory. In Kubernetes environments, this resource exhaustion can starve co-located node components such as the kubelet and delay or block pod startup.&#13;
+&#13;
+### Patches&#13;
+&#13;
+This bug has been fixed in containerd 2.4.4, 2.3.9, and 2.0.15. Users should update to these versions to resolve the issue.&#13;
+&#13;
+### Workarounds&#13;
+&#13;
+Restrict pod images to trusted registries using admission controllers to prevent pulling untrusted images.&#13;
+&#13;
+### Credits&#13;
+&#13;
+The containerd project would like to thank [@IamwhatIamSY](https://github.com/IamwhatIamSY) for responsibly disclosing this issue in accordance with the [containerd security policy](https://github.com/containerd/project/blob/main/SECURITY.md).&#13;
+&#13;
+### For more information&#13;
+&#13;
+If you have any questions or comments about this advisory:&#13;
+&#13;
+* Open an issue in [containerd](https://github.com/containerd/containerd/issues/new/choose)&#13;
+* Email us at [security@containerd.io](mailto:security@containerd.io)&#13;
+&#13;
+To report a security issue in containerd:&#13;
+* [Report a new vulnerability](https://github.com/containerd/containerd/security/advisories/new)&#13;
+* Email us at [security@containerd.io](mailto:security@containerd.io)</description>
+      <guid isPermaLink="false">GHSA-pg7v-24wh-2qrv</guid>
+      <category>MEDIUM</category>
+      <category>containerd/containerd</category>
+      <pubDate>Tue, 22 Dec 2026 21:49:00 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] containerd/containerd — containerd: arbitrary host binary execution during container checkpoint restore (CVE-2026-156993)</title>
+      <link>https://github.com/containerd/containerd/security/advisories/GHSA-mg9q-2m7w-vv47</link>
+      <description>CVE-2026-156993 · CWE-20
+
+Affected:
+- go/github.com/containerd/containerd/v2 &gt;= 2.0.0, &lt; 2.0.15, &gt;= 2.3.0, &lt; 2.3.9, &gt;= 2.4.0, &lt; 2.4.4 (patched: 2.4.4, 2.3.9, 2.0.15)
+
+---
+
+### Impact&#13;
+&#13;
+A vulnerability in containerd's container restore implementation can cause containerd to execute an arbitrary host binary with daemon privileges. When restoring a container from a checkpoint image, containerd trusts runtime path specifications recorded in checkpoint metadata instead of restricting execution to registered runtime names. This issue affects standalone containerd client integrations and the `ctr` CLI when restoring container runtime settings from untrusted checkpoint images. Kubernetes deployments using the CRI plugin are not affected, as the CRI service does not consume runtime configurations from checkpoint metadata.&#13;
+&#13;
+### Patches&#13;
+&#13;
+This bug has been fixed in containerd 2.4.4, 2.3.9, and 2.0.15. Users should update to these versions to resolve the issue. Recreating existing containers restored from untrusted checkpoints may be necessary to remove persisted runtime configurations.&#13;
+&#13;
+### Workarounds&#13;
+&#13;
+Ensure that containers are only restored from trusted checkpoint images. For applications using the containerd client API, avoid restoring runtime metadata from checkpoint images and specify the container runtime explicitly.&#13;
+&#13;
+### Credits&#13;
+&#13;
+The containerd project would like to thank the GKE Security Team using Gemini and Daniel Knight (@danieltk76) of Vulnetic who independently discovered and responsibly disclosed this issue in accordance with the [containerd security policy](https://github.com/containerd/project/blob/main/SECURITY.md).&#13;
+&#13;
+### For more information&#13;
+&#13;
+If you have any questions or comments about this advisory:&#13;
+&#13;
+* Open an issue in [containerd](https://github.com/containerd/containerd/issues/new/choose)&#13;
+* Email us at [security@containerd.io](mailto:security@containerd.io)&#13;
+&#13;
+To report a security issue in containerd:&#13;
+* [Report a new vulnerability](https://github.com/containerd/containerd/security/advisories/new)&#13;
+* Email us at [security@containerd.io](mailto:security@containerd.io)</description>
+      <guid isPermaLink="false">GHSA-mg9q-2m7w-vv47</guid>
+      <category>HIGH</category>
+      <category>containerd/containerd</category>
+      <pubDate>Tue, 22 Dec 2026 21:48:52 +0000</pubDate>
+    </item>
+    <item>
+      <title>[LOW] containerd/containerd — containerd: SSRF and token reflection during image pulls (CVE-2026-53490)</title>
+      <link>https://github.com/containerd/containerd/security/advisories/GHSA-f8w3-6xjc-xvf6</link>
+      <description>CVE-2026-53490
+
+Affected:
+- go/github.com/containerd/containerd/v2 &gt;= 2.0.0, &lt; 2.0.15, &gt;= 2.3.0, &lt; 2.3.9, &gt;= 2.4.0, &lt; 2.4.4 (patched: 2.4.4, 2.3.9, 2.0.15)
+
+---
+
+### Impact&#13;
+&#13;
+containerd's image pull process can send HTTP requests to internal or node-only endpoints when pulling an image from an untrusted registry. When pulling an image through the transfer service, CRI (such as from a Kubernetes Pod spec), or `ctr`, containerd follows URLs supplied by the registry or image manifest without validating their destination. If a reachable endpoint returns a token, containerd can send that value back to the registry. External Go applications that import containerd packages directly do not validate outbound destination URLs by default.&#13;
+&#13;
+These requests do not include custom request headers (such as session headers on cloud instance metadata services). Exposing a usable credential requires a reachable endpoint that responds without separate credentials or custom request headers and returns a standalone token.&#13;
+&#13;
+### Patches&#13;
+&#13;
+This issue has been fixed in the following containerd versions:&#13;
+&#13;
+* 2.4.4&#13;
+* 2.3.9&#13;
+* 2.0.15&#13;
+&#13;
+Users should update to a patched version to resolve the issue.&#13;
+&#13;
+The fix integrates [`github.com/containerd/callscreen`](https://github.com/containerd/callscreen) to enforce a destination policy by default across the daemon transfer service, local CRI image pulls, `ctr`, and `containerd-stress`. For each image pull or push, the policy classifies the first responding IP address (generally the registry or a configured mirror) and records its URL scheme, then restricts subsequent requests to public IP addresses or the same IP address class without downgrading from `https` to `http`. See the [destination policy documentation](https://containerd.io/docs/main/destination-policy/) for full details, including [configuration](https://containerd.io/docs/main/destination-policy/#configuration), proxy behavior, and [Go library usage](https://containerd.io/docs/main/destination-policy/#go-library-usage).&#13;
+&#13;
+Operators can opt out of enforcement by setting `enforce_destination_policy = false` under `[plugins."io.containerd.transfer.v1.local"]` (for daemon transfer-service operations, including CRI transfer-service pulls) or `enforce_local_pull_destination_policy = false` under `[plugins."io.containerd.cri.v1.images"]` (for local CRI pulls).&#13;
+&#13;
+### Workarounds&#13;
+&#13;
+* Use orchestrator admission control (such as Kubernetes admission controllers) to restrict which registries tenants may reference.&#13;
+* Maintain host and network egress controls that block unauthorized registries and sensitive internal or cloud metadata endpoints. When an outbound proxy is used, enforce egress policy on the proxy itself.&#13;
+* Require session headers on cloud metadata services (such as AWS IMDSv2) and require authentication on any node-local token services or proxies.&#13;
+&#13;
+### Credits&#13;
+&#13;
+The containerd project would like to thank the following reporters for independently discovering and responsibly disclosing this issue in accordance with the [containerd security policy](https://github.com/containerd/project/blob/main/SECURITY.md):&#13;
+&#13;
+* cody (@gitwormq)&#13;
+* David Rochester (@davidrxchester)&#13;
+* Nicholas Gould (@gouldnicholas)&#13;
+* @tonghuaroot&#13;
+* @ycsgg&#13;
+* VMware by Broadcom&#13;
+* @yuvalweber&#13;
+* Dickson Wu (SEAL &amp; CertiK)&#13;
+* Zachariah Mithani (AploSec)&#13;
+* Tran Minh Huy with Aeon Finance VN&#13;
+* @Codnay&#13;
+* Muhammad Subhan (@Subhan1794)&#13;
+&#13;
+### For more information&#13;
+&#13;
+If you have any questions or comments about this advisory:&#13;
+&#13;
+* Open an issue in [containerd](https://github.com/containerd/containerd/issues/new/choose)&#13;
+* Email us at [security@containerd.io](mailto:security@containerd.io)&#13;
+&#13;
+To report a security issue in containerd:&#13;
+* [Report a new vulnerability](https://github.com/containerd/containerd/security/advisories/new)&#13;
+* Email us at [security@containerd.io](mailto:security@containerd.io)</description>
+      <guid isPermaLink="false">GHSA-f8w3-6xjc-xvf6</guid>
+      <category>LOW</category>
+      <category>containerd/containerd</category>
+      <pubDate>Tue, 22 Dec 2026 21:48:48 +0000</pubDate>
+    </item>
     <item>
       <title>[MEDIUM] nextcloud/security-advisories — Second factor can be bypassed with a NUL byte in the login name over Basic auth (CVE-2026-155682)</title>
       <link>https://github.com/nextcloud/security-advisories/security/advisories/GHSA-5q85-8q3r-99f7</link>
