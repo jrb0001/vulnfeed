@@ -161,10 +161,66 @@
 
   <a class="feed-link" href="https://jrb0001.github.io/vulnfeed/feed.xml">Subscribe to RSS Feed</a>
   <p class="meta">Feed URL: <code>https://jrb0001.github.io/vulnfeed/feed.xml</code></p>
-  <p class="meta">360 advisories, last updated 23 Dec 2026 at 11:09 UTC.</p>
+  <p class="meta">367 advisories, last updated 24 Dec 2026 at 11:10 UTC.</p>
 
-  <h2>Latest advisories (360)</h2>
+  <h2>Latest advisories (367)</h2>
   <ul class="advisories">
+    <li class="advisory">
+      <div class="advisory-head">
+        <span class="badge medium">MEDIUM</span>
+        <span class="origin">caddyserver/caddy</span>
+      </div>
+      <a class="summary" href="https://github.com/caddyserver/caddy/security/advisories/GHSA-q34h-28rj-5hjm">Client Request Headers Override Pinned FastCGI `env` Values, Allowing Identity Injection</a>
+      <div class="advisory-meta"><span>24 Dec 2026</span></div>
+    </li>
+    <li class="advisory">
+      <div class="advisory-head">
+        <span class="badge high">HIGH</span>
+        <span class="origin">caddyserver/caddy</span>
+      </div>
+      <a class="summary" href="https://github.com/caddyserver/caddy/security/advisories/GHSA-78xx-29qj-496p">handle_path and uri strip_prefix may produce non-canonical paths that bypass path-scoped authorization</a>
+      <div class="advisory-meta"><span>24 Dec 2026</span><span>CVSS 8.2 (CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N)</span></div>
+    </li>
+    <li class="advisory">
+      <div class="advisory-head">
+        <span class="badge medium">MEDIUM</span>
+        <span class="origin">caddyserver/caddy</span>
+      </div>
+      <a class="summary" href="https://github.com/caddyserver/caddy/security/advisories/GHSA-vcm3-56cf-hwwg">servers.timeouts.read_body is not applied to HTTP/3, leaving slow-body uploads unbounded</a>
+      <div class="advisory-meta"><span>24 Dec 2026</span><span>CVSS 5.3 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L)</span></div>
+    </li>
+    <li class="advisory">
+      <div class="advisory-head">
+        <span class="badge medium">MEDIUM</span>
+        <span class="origin">caddyserver/caddy</span>
+      </div>
+      <a class="summary" href="https://github.com/caddyserver/caddy/security/advisories/GHSA-88g7-23pf-hgq3">Caddy escaped exact path matcher overmatch allows authentication bypass</a>
+      <div class="advisory-meta"><span>24 Dec 2026</span></div>
+    </li>
+    <li class="advisory">
+      <div class="advisory-head">
+        <span class="badge high">HIGH</span>
+        <span class="origin">caddyserver/caddy</span>
+      </div>
+      <a class="summary" href="https://github.com/caddyserver/caddy/security/advisories/GHSA-mwj6-mfrc-8vvq">Dot-form request headers bypass Caddy&#x27;s underscore header filter, enabling CGI/FastCGI/PHP $_SERVER key spoofing</a>
+      <div class="advisory-meta"><span>24 Dec 2026</span></div>
+    </li>
+    <li class="advisory">
+      <div class="advisory-head">
+        <span class="badge high">HIGH</span>
+        <span class="origin">caddyserver/caddy</span>
+      </div>
+      <a class="summary" href="https://github.com/caddyserver/caddy/security/advisories/GHSA-c293-7rw2-3gwv">Windows path-authz bypass via backslash in the path_regexp matcher (MatchPathRE)</a>
+      <div class="advisory-meta"><span>24 Dec 2026</span><span>CVSS 7.5 (CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N)</span></div>
+    </li>
+    <li class="advisory">
+      <div class="advisory-head">
+        <span class="badge medium">MEDIUM</span>
+        <span class="origin">caddyserver/caddy</span>
+      </div>
+      <a class="summary" href="https://github.com/caddyserver/caddy/security/advisories/GHSA-jq3r-fm75-36v3">Windows file_server path authorization bypass via NTFS 8.3 short directory name</a>
+      <div class="advisory-meta"><span>24 Dec 2026</span></div>
+    </li>
     <li class="advisory">
       <div class="advisory-head">
         <span class="badge medium">MEDIUM</span>
@@ -683,7 +739,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-wxrh-h92w-7p77">Restricted clients can make QEMU read arbitrary host files through SMBIOS type 11 keys</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 7.7 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150316</span><span>CVSS 7.7 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:N/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -691,7 +747,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-58vc-fxv9-grp7">Line breaks in instance configuration inject liblxc directives and run host commands</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150315</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -699,7 +755,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-xw8w-vwh3-9w5v">Restricted project users can read and write host devices through the file transfer API</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150320</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -707,7 +763,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-wm96-rxh7-f5w2">NBD commands expose volume and VM disks to every local user through an unauthenticated loopback listener</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 7.9 (CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:C/C:H/I:H/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150323</span><span>CVSS 7.9 (CVSS:3.1/AV:L/AC:L/PR:L/UI:R/S:C/C:H/I:H/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -715,7 +771,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-whqq-3g5w-5p5w">Arbitrary file write during recursive file pull on case-insensitive file systems</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 7.7 (CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150325</span><span>CVSS 7.7 (CVSS:3.1/AV:N/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -723,7 +779,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-wgg4-rrw6-c64w">Container TPM resource manager node can refer to another TPM</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.4 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:L)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150344</span><span>CVSS 8.4 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:L)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -731,7 +787,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-v855-hxm9-5pwg">Restricted clients can crash, exhaust or stall the Incus daemon</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150328</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -739,7 +795,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-r69q-f272-2qmr">Migration peers can force unbounded memory allocation on the receiving daemon</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150345</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -747,7 +803,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-r69f-pwfc-cwrr">Restricted projects can inject QEMU configuration through a virtual machine disk device path</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 7.4 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:L)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150347</span><span>CVSS 7.4 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:L)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -755,7 +811,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-p8fx-6xxm-25wh">Local users can gain root on the host through transfer sockets, instance directories and disk staging mounts</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.8 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150337</span><span>CVSS 8.8 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -763,7 +819,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-mmh3-jfjc-6vc2">Images and instance configuration can inject container runtime configuration and bypass project restrictions</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150338</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -771,7 +827,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-j5qp-xv8h-whfp">Live migration state secret exposed to event and operation viewers (incomplete fix of GHSA-h2j8-4crh-vhfc)</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:N/A:L)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150351</span><span>CVSS 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:N/A:L)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -779,7 +835,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-hw96-p258-g4jg">Instance and image environment variables reach the root container start helper</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150314</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -787,7 +843,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-hm9p-jjr8-3jp8">Restricted clients can create custom volumes in the default project through an instance backup import</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150350</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -795,7 +851,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-gg58-ppxh-6h48">Backup import accepts a snapshot named `..`, deleting other projects&#x27; instance snapshots on directory pools</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.2 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:N/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150321</span><span>CVSS 8.2 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:N/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -803,7 +859,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-fg2p-r659-c4q8">Restricted projects and instances can manipulate host interfaces, other projects&#x27; networks and DNS</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150330</span><span>CVSS 9.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -811,7 +867,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-cxqx-x785-5926">Restricted clients can exhaust incusd memory through unbounded request bodies on upload endpoints</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150352</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -819,7 +875,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-cwm9-v375-rgvv">Restricted projects can add arbitrary host routes through bridged NICs</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.4 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150343</span><span>CVSS 6.4 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -827,7 +883,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-cm79-v2v8-5grh">Restricted projects can set block.create_options on an instance&#x27;s root volume</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150346</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -835,7 +891,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-chhj-pwx6-9cx3">Restricted projects can make the server connect to arbitrary URLs through push mode migration, backup uploads and image exports</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150349</span><span>CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -843,7 +899,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-9pvj-5r2h-r873">Project limits can be bypassed</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150329</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -851,7 +907,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-9m5m-cr24-m367">Restricted and revoked TLS clients can gain unrestricted access through certificate trust handling</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150342</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -859,7 +915,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-992p-fqxp-43w6">Restricted project users can mount data over any host path through an optimized ZFS import</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150319</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -867,7 +923,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-92jx-73cc-wf5v">Bucket GET and bucket list disclose default-project bucket S3 keys to clients of projects inheriting them (incomplete fix of GHSA-pf5w-m8m6-5265)</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150317</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -875,7 +931,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-8m9x-vx2q-7f9q">Project and per-object authorization bypasses on storage volumes, backups and buckets</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150334</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -883,7 +939,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-8553-6xmq-7g3g">Project and per-object authorization bypasses on instances, snapshots and images</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150333</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -891,7 +947,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-7643-2vqq-56p3">Restricted clients can change the description of any trust store entry</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150353</span><span>CVSS 4.3 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -899,7 +955,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-6g98-m9m8-cggj">Restricted project users can write into other projects&#x27; instances and delete host files through a symlink in a btrfs optimized backup</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150322</span><span>CVSS 8.1 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -907,7 +963,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-63p9-v6jg-fvvp">Guest API answers a connection as another instance after a pid is reused</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:L/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150313</span><span>CVSS 7.1 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:L/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -915,7 +971,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-5pf7-5wqc-rp52">Restricted projects can bypass their restrictions through instance moves, imports, received snapshots and volatile keys</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150335</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -923,7 +979,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-537m-jhcr-hxmm">Bucket key holders can crash incusd through oversized aws-chunked chunks</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150348</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -931,7 +987,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-4j59-4pqh-f3qm">Restricted clients can read, replace and destroy other projects&#x27; images</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150332</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:L/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -939,7 +995,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-48vp-j46r-q79m">Instances can intercept and deny a neighbour&#x27;s traffic despite security.mac_filtering</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.1 (CVSS:3.1/AV:A/AC:L/PR:H/UI:N/S:C/C:H/I:N/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150318</span><span>CVSS 8.1 (CVSS:3.1/AV:A/AC:L/PR:H/UI:N/S:C/C:H/I:N/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -947,7 +1003,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-44g3-g988-46rg">Credentials and other projects&#x27; details disclosed to lower-privileged clients</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150331</span><span>CVSS 8.5 (CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -955,7 +1011,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-4375-qwr5-8vjj">Restricted projects can reach host files and host root through disk devices and virtual machine disks</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150339</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -963,7 +1019,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-42x8-664j-84w8">Host file read and write through backups, images, storage volumes and migration</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150340</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -971,7 +1027,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-3jgx-fpg2-x499">Servers chosen by a client can exhaust the memory of the Incus daemon or stall it</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150326</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -979,7 +1035,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-3c9p-936j-gv99">Restricted clients can read default project resources their projects don&#x27;t inherit (incomplete fix of GHSA-8r3h-vc36-6xpx)</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150354</span><span>CVSS 6.5 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -987,7 +1043,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-37v2-35hc-m379">`incus webui` exposes its access token to other local users through the process list</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 7.5 (CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150324</span><span>CVSS 7.5 (CVSS:3.1/AV:L/AC:H/PR:L/UI:R/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -995,7 +1051,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-28m6-7v43-rr8m">Instance-controlled files and container root can reach the host through the file API helper, syscall interception and hot-plugged disks</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150336</span><span>CVSS 9.9 (CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -1003,7 +1059,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-23fc-ggg4-5r2r">Instances can exhaust the memory, CPU and other resources of the Incus daemon and its helpers</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 6.5 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150327</span><span>CVSS 6.5 (CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:C/C:N/I:N/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -1011,7 +1067,7 @@
         <span class="origin">lxc/incus</span>
       </div>
       <a class="summary" href="https://github.com/lxc/incus/security/advisories/GHSA-cp5w-98j2-x2hv">OIDC tokens are not bound to the Incus client or to a verified user</a>
-      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVSS 8.1 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H)</span></div>
+      <div class="advisory-meta"><span>27 Nov 2026</span><span>CVE-2026-150341</span><span>CVSS 8.1 (CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:H)</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
@@ -1203,7 +1259,7 @@
         <span class="origin">miniflux/v2</span>
       </div>
       <a class="summary" href="https://github.com/miniflux/v2/security/advisories/GHSA-ch38-3q93-fwg8">Password changes did not require the current password or sign out existing sessions</a>
-      <div class="advisory-meta"><span>12 Nov 2026</span><span>CVSS 2.7 (CVSS:3.1/AV:N/AC:L/PR:H/UI:N/S:U/C:N/I:L/A:N)</span></div>
+      <div class="advisory-meta"><span>12 Nov 2026</span><span>CVE-2026-128330</span></div>
     </li>
     <li class="advisory">
       <div class="advisory-head">
