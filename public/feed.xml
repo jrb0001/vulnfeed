@@ -7,7 +7,7 @@
     <atom:link href="https://jrb0001.github.io/vulnfeed/feed.xml" rel="self"/>
     <docs>http://www.rssboard.org/rss-specification</docs>
     <generator>python-feedgen</generator>
-    <lastBuildDate>Thu, 24 Dec 2026 11:10:16 +0000</lastBuildDate>
+    <lastBuildDate>Fri, 25 Dec 2026 11:19:16 +0000</lastBuildDate>
     <item>
       <title>[MEDIUM] caddyserver/caddy — Client Request Headers Override Pinned FastCGI `env` Values, Allowing Identity Injection</title>
       <link>https://github.com/caddyserver/caddy/security/advisories/GHSA-q34h-28rj-5hjm</link>
